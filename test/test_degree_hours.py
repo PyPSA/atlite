@@ -46,17 +46,16 @@ def temperature() -> xr.Dataset:
     })
 
 
+# convert_* parameters that leave the degree values unscaled
+UNSCALED: dict[str, Any] = {"a": 1.0, "constant": 0.0, "hour_shift": 0.0}
+
+
 def celsius(ds: xr.Dataset) -> xr.DataArray:
     return ds["temperature"] - 273.15
 
 
 def test_default_is_daily(temperature: xr.Dataset) -> None:
-    kwargs: dict[str, Any] = {
-        "threshold": 15.0,
-        "a": 1.0,
-        "constant": 0.0,
-        "hour_shift": 0.0,
-    }
+    kwargs: dict[str, Any] = {"threshold": 15.0, **UNSCALED}
     default = convert_heat_demand(temperature, **kwargs)
     explicit = convert_heat_demand(temperature, freq="1D", **kwargs)
     xr.testing.assert_identical(default, explicit)
@@ -64,9 +63,7 @@ def test_default_is_daily(temperature: xr.Dataset) -> None:
 
 
 def test_cooling_degree_hours(temperature: xr.Dataset) -> None:
-    cdh = convert_cooling_demand(
-        temperature, threshold=23.0, a=1.0, constant=0.0, hour_shift=0.0, freq=None
-    )
+    cdh = convert_cooling_demand(temperature, threshold=23.0, freq=None, **UNSCALED)
     expected = (celsius(temperature) - 23.0).clip(min=0.0)
     np.testing.assert_allclose(cdh.values, expected.values)
     assert cdh.sizes["time"] == 48
@@ -83,9 +80,7 @@ def test_heat_degree_hours(temperature: xr.Dataset) -> None:
 
 
 def test_intermediate_frequency(temperature: xr.Dataset) -> None:
-    cdd = convert_cooling_demand(
-        temperature, threshold=23.0, a=1.0, constant=0.0, hour_shift=0.0, freq="3h"
-    )
+    cdd = convert_cooling_demand(temperature, threshold=23.0, freq="3h", **UNSCALED)
     expected = (celsius(temperature).resample(time="3h").mean() - 23.0).clip(min=0)
     assert cdd.sizes["time"] == 16
     np.testing.assert_allclose(cdd.values, expected.values)
@@ -93,12 +88,7 @@ def test_intermediate_frequency(temperature: xr.Dataset) -> None:
 
 def test_hourly_captures_warm_afternoons(temperature: xr.Dataset) -> None:
     # the daily mean of the first cell is 20 °C, below the threshold of 23 °C
-    kwargs: dict[str, Any] = {
-        "threshold": 23.0,
-        "a": 1.0,
-        "constant": 0.0,
-        "hour_shift": 0.0,
-    }
+    kwargs: dict[str, Any] = {"threshold": 23.0, **UNSCALED}
     daily = convert_cooling_demand(temperature, **kwargs)
     hourly = convert_cooling_demand(temperature, freq=None, **kwargs)
     np.testing.assert_allclose(daily.isel(x=0).values, 0.0, atol=1e-9)
@@ -122,14 +112,10 @@ def test_aggregation_with_freq(temperature: xr.Dataset, func: Any) -> None:
     assert result.sizes["time"] == 48
 
 
-@pytest.mark.parametrize(("freq", "expected_steps"), [("W", 1), ("MS", 1)])
-def test_coarser_than_daily(
-    temperature: xr.Dataset, freq: str, expected_steps: int
-) -> None:
-    hdd = convert_heat_demand(
-        temperature, threshold=25.0, a=1.0, constant=0.0, hour_shift=0.0, freq=freq
-    )
-    assert hdd.sizes["time"] == expected_steps
+@pytest.mark.parametrize("freq", ["W", "MS"])
+def test_coarser_than_daily(temperature: xr.Dataset, freq: str) -> None:
+    hdd = convert_heat_demand(temperature, threshold=25.0, freq=freq, **UNSCALED)
+    assert hdd.sizes["time"] == 1
     expected = (25.0 - celsius(temperature).mean("time")).clip(min=0.0)
     np.testing.assert_allclose(hdd.isel(time=0).values, expected.values)
 
@@ -140,11 +126,4 @@ def test_freq_finer_than_resolution_raises(
     temperature: xr.Dataset, func: Any, freq: str
 ) -> None:
     with pytest.raises(ValueError, match="finer than the temporal resolution"):
-        func(
-            temperature,
-            threshold=15.0,
-            a=1.0,
-            constant=0.0,
-            hour_shift=0.0,
-            freq=freq,
-        )
+        func(temperature, threshold=15.0, freq=freq, **UNSCALED)

@@ -686,8 +686,10 @@ def heat_demand(
 
     The formula is ``max(0, a * (threshold - T_daily_mean)) + constant``
     where ``T_daily_mean`` is the daily-averaged temperature. Output is in
-    degree-day-like units by defalt (scaled by *a*). With *freq* the temperature can
-    instead be averaged over different periods, e.g. to obtain sub-daily degree hours with `freq="1h"`. The threshold is applied per grid cell before any spatial aggregation.
+    degree-day-like units (scaled by *a*). With *freq* the temperature can
+    instead be averaged over other periods, or not at all (``freq=None``),
+    to obtain sub-daily degree hours. The threshold is applied per grid cell
+    before any spatial aggregation.
 
     Since "daily average temperature" means different things in different time
     zones, you can provide *hour_shift* to redefine when the day starts.
@@ -816,7 +818,7 @@ def cooling_demand(
     The formula is ``max(0, a * (T_daily_mean - threshold)) + constant``
     where ``T_daily_mean`` is the daily-averaged temperature. Output is in
     degree-day-like units (scaled by *a*). With *freq* the temperature can
-    instead be averaged over shorter periods, or not at all (``freq=None``),
+    instead be averaged over other periods, or not at all (``freq=None``),
     to obtain sub-daily degree hours, e.g. to capture the afternoon peak of
     cooling demand. The threshold is applied per grid cell before any spatial
     aggregation.
@@ -847,10 +849,9 @@ def cooling_demand(
         (passed to ``xarray.DataArray.resample``). The default ``"1D"`` gives
         degree days, ``"3h"`` three-hourly values, and coarser periods such
         as ``"W"`` or ``"MS"`` weekly or monthly values. ``None`` keeps the
-        native resolution of the cutout, giving degree
-        hours; then ``hour_shift`` has no effect. A frequency finer than the
-        cutout resolution (e.g. ``"30min"`` for hourly data) raises a
-        ``ValueError``.
+        native resolution of the cutout, giving degree hours; then
+        ``hour_shift`` has no effect. A frequency finer than the cutout
+        resolution (e.g. ``"30min"`` for hourly data) raises a ``ValueError``.
     **params : Any
         Additional keyword arguments passed to
         [convert_and_aggregate][atlite.convert.convert_and_aggregate].
