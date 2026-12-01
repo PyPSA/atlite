@@ -103,7 +103,7 @@ def make_latitude_optimal() -> Callable[
         slope[below_25] = 0.87 * np.abs(lat.values[below_25])
         slope[~below_25 & below_50] = 0.76 * np.abs(
             lat.values[~below_25 & below_50]
-        ) + np.radians(0.31)
+        ) + np.radians(3.1)
         slope[~below_50] = np.radians(40.0)
 
         # South orientation for panels on northern hemisphere and vice versa

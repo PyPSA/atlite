@@ -20,6 +20,11 @@ SPDX-License-Identifier: CC-BY-4.0
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
 
+### Bug fixes
+
+- Fix the latitude-optimal tilt offset in `make_latitude_optimal` for latitudes
+  between 25° and 50° (`3.1°` instead of `0.31°`).
+
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
 ### Breaking
