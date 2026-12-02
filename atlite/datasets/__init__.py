@@ -4,7 +4,7 @@
 
 """atlite datasets."""
 
-from atlite.datasets import cerra, era5, era5_edh, gebco, glofas, mrel_wave, sarah
+from atlite.datasets import era5, era5_edh, gebco, glofas, mrel_wave, sarah
 
 modules = {
     "era5": era5,
@@ -13,5 +13,4 @@ modules = {
     "glofas": glofas,
     "sarah": sarah,
     "mrel_wave": mrel_wave,
-    "cerra": cerra,
 }
