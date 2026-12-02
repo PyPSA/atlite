@@ -30,6 +30,7 @@ nav:
     - examples/comparing_era5_sources_cds_vs_edh.ipynb
     - examples/large_cutouts_with_era5_edh.ipynb
     - examples/create_cutout_SARAH.ipynb
+    - examples/create_cutout_ECHOWAVE.ipynb
   - Conversion:
     - examples/historic-comparison-germany.ipynb
     - examples/solarpv_tracking_options.ipynb
