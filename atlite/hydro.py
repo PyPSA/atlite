@@ -41,8 +41,18 @@ def find_basin(
     -------
     int
         Basin id containing the point.
+
+    Raises
+    ------
+    ValueError
+        If the point is not in any basin.
     """
     hids = shapes.index[shapes.intersects(Point(lon, lat))]
+    if len(hids) == 0:
+        raise ValueError(
+            f"The point ({lon}, {lat}) is not in any basin. Check that all plants "
+            "lie within the hydrobasins."
+        )
     if len(hids) > 1:
         logger.warning(
             "The point (%s, %s) is in several basins: %s. Assuming the first one.",
@@ -122,7 +132,9 @@ def determine_basins(
         )
     )
 
-    hydrobasins = hydrobasins.set_index("HYBAS_ID")
+    # Legacy: Downstream code used "hid" as dimension name before;
+    # requiring a rename here. See https://github.com/PyPSA/atlite/pull/542 .
+    hydrobasins = hydrobasins.set_index("HYBAS_ID").rename_axis("hid")
 
     meta = hydrobasins[hydrobasins.columns.difference(("geometry",))]
     shapes = hydrobasins["geometry"]
