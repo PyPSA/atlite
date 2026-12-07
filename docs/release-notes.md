@@ -20,6 +20,12 @@ SPDX-License-Identifier: CC-BY-4.0
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
 
+### Bug fixes
+
+- `Cutout.layout_from_capacity_list` no longer puts plants that lie on or before
+  the first cell centre (westernmost column, southernmost row) into the last
+  column or row of the cutout.
+
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
 ### Breaking
