@@ -19,6 +19,9 @@ SPDX-License-Identifier: CC-BY-4.0
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
+- Add module `open_meteo` for cutouts from weather forecasts of the Open-Meteo
+  API. Cutouts can now reach up to 16 days into the future
+  ([#436](https://github.com/PyPSA/atlite/pull/436)).
 
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
