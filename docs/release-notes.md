@@ -22,8 +22,9 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug fixes
 
-- Fix the latitude-optimal tilt offset in `make_latitude_optimal` for latitudes
-  between 25° and 50° (`3.1°` instead of `0.31°`).
+- Fix the tilt offset of the `latitude_optimal` orientation for latitudes between
+  25° and 50° (`3.1°` instead of `0.31°`). PV results with this orientation change
+  ([#556](https://github.com/PyPSA/atlite/pull/556)).
 
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
