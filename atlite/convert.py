@@ -244,7 +244,7 @@ def convert_and_aggregate(
                 )
 
             if index is None:
-                index = matrix
+                index = matrix.get_index(matrix.dims[0])
 
         if not matrix.ndim == 2:
             raise ValueError("Matrix not 2-dimensional.")

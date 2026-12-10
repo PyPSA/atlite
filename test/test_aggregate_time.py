@@ -133,6 +133,19 @@ class TestAggregateTimeWithSpatial:
         )
         np.testing.assert_allclose(result_pu.values, result_pu_ts.mean("time").values)
 
+    def test_matrix_dataarray_without_index(self, cutout):
+        spatial = cutout.data["var"].stack(spatial=["y", "x"]).indexes["spatial"]
+        matrix = xr.DataArray(
+            np.eye(2, 12),
+            dims=["bus", "spatial"],
+            coords={"bus": ["a", "b"], "spatial": spatial},
+        )
+        result = _call(cutout, identity_convert, matrix=matrix, aggregate_time=None)
+
+        assert list(result.indexes["bus"]) == ["a", "b"]
+        expected = cutout.data["var"].stack(spatial=["y", "x"])[:, :2].T
+        np.testing.assert_allclose(result.transpose("bus", "time").values, expected)
+
 
 class TestDeprecatedParams:
     def test_capacity_factor_warns(self, cutout):
