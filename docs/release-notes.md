@@ -14,6 +14,11 @@ SPDX-License-Identifier: CC-BY-4.0
     To use the features already you have to install the `master` branch, e.g.
     `pip install git+https://github.com/pypsa/atlite`.
 
+### Breaking
+
+- Rename the solar panel `KANENA` to `KANEKA`
+  ([#536](https://github.com/PyPSA/atlite/pull/536)).
+
 ### Features
 
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
