@@ -710,9 +710,14 @@ class Cutout:
         # clip if outside of cutout
         ix = np.clip(ix, 0, len(x_grid) - 1)
         iy = np.clip(iy, 0, len(y_grid) - 1)
-        # move to best distance - assumes equal size steps
-        ix = ix - (data.x.values - x_grid[ix - 1] < x_grid[ix] - data.x.values)
-        iy = iy - (data.y.values - y_grid[iy - 1] < y_grid[iy] - data.y.values)
+        # move to best distance - assumes equal size steps; index 0 has no left
+        # neighbour (ix - 1 would wrap around to the last cell)
+        ix = ix - (
+            (ix > 0) & (data.x.values - x_grid[ix - 1] < x_grid[ix] - data.x.values)
+        )
+        iy = iy - (
+            (iy > 0) & (data.y.values - y_grid[iy - 1] < y_grid[iy] - data.y.values)
+        )
 
         data = data.assign(x=x_grid[ix], y=y_grid[iy]).groupby(["y", "x"])[col].sum()
         return data.to_xarray().reindex_like(self.data).fillna(0)

@@ -12,6 +12,7 @@ Created on Wed May  6 15:23:13 2020.
 # IDEAS for tests
 
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio as rio
 from xarray.testing import assert_equal
@@ -180,3 +181,21 @@ def test_layout_from_area_density(ref):
     assert layout.dims == ("y", "x")
     assert layout.shape == (ref.data.y.size, ref.data.x.size)
     assert np.isclose(ref.area(crs=crs).sum() * density, layout.sum())
+
+
+def test_layout_from_capacity_list_edge_cells(ref):
+    x = ref.coords["x"].values
+    y = ref.coords["y"].values
+    data = pd.DataFrame({
+        "x": [x[0], x[0] - 0.1, x[1], x[-1], x[-1] + 0.1],
+        "y": [y[1], y[1], y[0], y[0] - 0.1, y[-1]],
+        "Capacity": [1.0, 2.0, 4.0, 8.0, 16.0],
+    })
+    layout = ref.layout_from_capacity_list(data)
+
+    # plants on or before the first cell centre stay in the first column/row
+    assert layout.sel(x=x[0], y=y[1]) == 3.0
+    assert layout.sel(x=x[1], y=y[0]) == 4.0
+    assert layout.sel(x=x[-1], y=y[0]) == 8.0
+    assert layout.sel(x=x[-1], y=y[-1]) == 16.0
+    assert layout.sum() == data["Capacity"].sum()
