@@ -25,6 +25,12 @@ SPDX-License-Identifier: CC-BY-4.0
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
 
+### Bug fixes
+
+- With `add_cutout_windspeed=True`, the zero-power cut-out is now added just above the
+  highest wind speed of the power curve instead of at it, so the power listed for that
+  wind speed still applies ([#554](https://github.com/PyPSA/atlite/pull/554)).
+
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
 ### Breaking
