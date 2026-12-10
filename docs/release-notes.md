@@ -30,6 +30,9 @@ SPDX-License-Identifier: CC-BY-4.0
 - `Cutout.layout_from_capacity_list` no longer puts plants that lie on or before
   the first cell centre (westernmost column, southernmost row) into the last
   column or row of the cutout ([#559](https://github.com/PyPSA/atlite/pull/559)).
+- Fix the tilt offset of the `latitude_optimal` orientation for latitudes between
+  25° and 50° (`3.1°` instead of `0.31°`). PV results with this orientation change
+  ([#556](https://github.com/PyPSA/atlite/pull/556)).
 - With `add_cutout_windspeed=True`, the zero-power cut-out is now added just above the
   highest wind speed of the power curve instead of at it, so the power listed for that
   wind speed still applies ([#554](https://github.com/PyPSA/atlite/pull/554)).
