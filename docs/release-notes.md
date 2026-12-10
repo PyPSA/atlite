@@ -14,6 +14,11 @@ SPDX-License-Identifier: CC-BY-4.0
     To use the features already you have to install the `master` branch, e.g.
     `pip install git+https://github.com/pypsa/atlite`.
 
+### Breaking
+
+- Rename the solar panel `KANENA` to `KANEKA`
+  ([#536](https://github.com/PyPSA/atlite/pull/536)).
+
 ### Features
 
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
@@ -25,6 +30,9 @@ SPDX-License-Identifier: CC-BY-4.0
 - Fix the tilt offset of the `latitude_optimal` orientation for latitudes between
   25° and 50° (`3.1°` instead of `0.31°`). PV results with this orientation change
   ([#556](https://github.com/PyPSA/atlite/pull/556)).
+- With `add_cutout_windspeed=True`, the zero-power cut-out is now added just above the
+  highest wind speed of the power curve instead of at it, so the power listed for that
+  wind speed still applies ([#554](https://github.com/PyPSA/atlite/pull/554)).
 
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
