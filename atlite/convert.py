@@ -16,10 +16,10 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import xarray as xr
-from dask import compute, delayed
 from dask.array import absolute, arccos, cos, maximum, mod, radians, sin, sqrt
 from dask.diagnostics import ProgressBar
 from numpy import pi
+from scipy.interpolate import RegularGridInterpolator
 from scipy.sparse import csr_matrix
 
 from atlite import hydro as hydrom
@@ -351,7 +351,7 @@ def temperature(cutout: Cutout, **params: Any) -> ConvertResult:
         The cutout to process.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
@@ -361,7 +361,7 @@ def temperature(cutout: Cutout, **params: Any) -> ConvertResult:
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
     """
     return cutout.convert_and_aggregate(convert_func=convert_temperature, **params)
 
@@ -402,7 +402,7 @@ def soil_temperature(cutout: Cutout, **params: Any) -> ConvertResult:
         The cutout to process.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
@@ -412,7 +412,7 @@ def soil_temperature(cutout: Cutout, **params: Any) -> ConvertResult:
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
     """
     return cutout.convert_and_aggregate(convert_func=convert_soil_temperature, **params)
 
@@ -446,7 +446,7 @@ def dewpoint_temperature(cutout: Cutout, **params: Any) -> ConvertResult:
         The cutout to process.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
@@ -456,7 +456,7 @@ def dewpoint_temperature(cutout: Cutout, **params: Any) -> ConvertResult:
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
     """
     return cutout.convert_and_aggregate(
         convert_func=convert_dewpoint_temperature, **params
@@ -551,7 +551,7 @@ def coefficient_of_performance(
         Quadratic regression coefficient. If ``None``, uses source default.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
@@ -565,7 +565,7 @@ def coefficient_of_performance(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
@@ -584,6 +584,45 @@ def coefficient_of_performance(
     )
 
 
+def _resample_temperature(
+    ds: xr.Dataset, freq: str | None, hour_shift: float
+) -> xr.DataArray:
+    """
+    Average temperature over periods of ``freq`` after shifting the time axis.
+
+    With ``freq=None`` the temperature is returned at the native temporal
+    resolution of the cutout and ``hour_shift`` has no effect.
+
+    Returns
+    -------
+    xr.DataArray
+        Temperature in Kelvin at the requested temporal resolution.
+
+    Raises
+    ------
+    ValueError
+        If ``freq`` is finer than the temporal resolution of the cutout.
+    """
+    T = ds["temperature"]
+    if freq is None:
+        return T
+    offset = pd.tseries.frequencies.to_offset(freq)
+    # Calendar offsets (e.g. "W", "MS") are not Ticks and are always coarser
+    # than any cutout resolution, so only fixed-length frequencies are checked.
+    if isinstance(offset, pd.offsets.Tick) and T.sizes["time"] > 1:
+        resolution = pd.Timedelta(np.diff(T.coords["time"].values).min())
+        if pd.Timedelta(offset) < resolution:
+            raise ValueError(
+                f"freq={freq!r} is finer than the temporal resolution of the "
+                f"cutout ({resolution}). Use freq=None to keep the native "
+                "resolution."
+            )
+    T = T.assign_coords(
+        time=(T.coords["time"] + np.timedelta64(dt.timedelta(hours=hour_shift)))
+    )
+    return T.resample(time=freq).mean(dim="time")
+
+
 # heat demand
 def convert_heat_demand(
     ds: xr.Dataset,
@@ -591,6 +630,7 @@ def convert_heat_demand(
     a: float,
     constant: float,
     hour_shift: float,
+    freq: str | None = "1D",
 ) -> xr.DataArray:
     """
     Convert ambient temperature to daily heat demand by degree days.
@@ -606,25 +646,24 @@ def convert_heat_demand(
     constant : float
         Constant demand component added to the result.
     hour_shift : float
-        Time shift in hours applied before daily averaging.
+        Time shift in hours applied before averaging.
+    freq : str or None, default "1D"
+        Period over which temperature is averaged before applying the
+        threshold. ``None`` keeps the native resolution of the cutout.
 
     Returns
     -------
     xr.DataArray
-        Daily heat demand in degree-day-like units.
+        Heat demand in degree-day-like units (degree-hour-like for hourly
+        resolution).
 
     Notes
     -----
-    The formula is ``max(0, a * (threshold - T_daily_mean)) + constant``
-    where ``T_daily_mean`` is the daily-averaged temperature.
+    The formula is ``max(0, a * (threshold - T)) + constant`` where ``T`` is
+    the temperature averaged over ``freq`` (daily by default).
     """
-    # Temperature is in Kelvin; take daily average
-    T = ds["temperature"]
-    T = T.assign_coords(
-        time=(T.coords["time"] + np.timedelta64(dt.timedelta(hours=hour_shift)))
-    )
-
-    T = T.resample(time="1D").mean(dim="time")
+    # Temperature is in Kelvin
+    T = _resample_temperature(ds, freq, hour_shift)
     threshold += 273.15
     heat_demand = a * (threshold - T)
 
@@ -639,14 +678,18 @@ def heat_demand(
     a: float = 1.0,
     constant: float = 0.0,
     hour_shift: float = 0.0,
+    freq: str | None = "1D",
     **params: Any,
 ) -> ConvertResult:
     """
-    Convert outside temperature into daily heat demand using degree-day approximation.
+    Convert outside temperature into heat demand using degree-day approximation.
 
     The formula is ``max(0, a * (threshold - T_daily_mean)) + constant``
     where ``T_daily_mean`` is the daily-averaged temperature. Output is in
-    degree-day-like units (scaled by *a*).
+    degree-day-like units (scaled by *a*). With *freq* the temperature can
+    instead be averaged over other periods, or not at all (``freq=None``),
+    to obtain sub-daily degree hours. The threshold is applied per grid cell
+    before any spatial aggregation.
 
     Since "daily average temperature" means different things in different time
     zones, you can provide *hour_shift* to redefine when the day starts.
@@ -666,14 +709,23 @@ def heat_demand(
         (e.g. water heating).
     hour_shift : float, default 0.0
         Time shift in hours relative to UTC for daily averaging.
+    freq : str or None, default "1D"
+        Period over which the temperature is averaged before the threshold is
+        applied, as a [pandas offset alias](https://pandas.pydata.org/docs/user_guide/timeseries.html#offset-aliases)
+        (passed to ``xarray.DataArray.resample``). The default ``"1D"`` gives
+        degree days, ``"3h"`` three-hourly values, and coarser periods such
+        as ``"W"`` or ``"MS"`` weekly or monthly values. ``None`` keeps the
+        native resolution of the cutout, giving degree hours; then
+        ``hour_shift`` has no effect. A frequency finer than the cutout
+        resolution (e.g. ``"30min"`` for hourly data) raises a ``ValueError``.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
     xr.DataArray
-        Daily heat demand time-series in degree-day-like units.
+        Heat demand time-series in degree-day-like units (daily by default).
 
     Warnings
     --------
@@ -689,7 +741,7 @@ def heat_demand(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
     """
     return cutout.convert_and_aggregate(
         convert_func=convert_heat_demand,
@@ -697,6 +749,7 @@ def heat_demand(
         a=a,
         constant=constant,
         hour_shift=hour_shift,
+        freq=freq,
         **params,
     )
 
@@ -708,6 +761,7 @@ def convert_cooling_demand(
     a: float,
     constant: float,
     hour_shift: float,
+    freq: str | None = "1D",
 ) -> xr.DataArray:
     """
     Convert ambient temperature to daily cooling demand by degree days.
@@ -723,25 +777,24 @@ def convert_cooling_demand(
     constant : float
         Constant demand component added to the result.
     hour_shift : float
-        Time shift in hours applied before daily averaging.
+        Time shift in hours applied before averaging.
+    freq : str or None, default "1D"
+        Period over which temperature is averaged before applying the
+        threshold. ``None`` keeps the native resolution of the cutout.
 
     Returns
     -------
     xr.DataArray
-        Daily cooling demand in degree-day-like units.
+        Cooling demand in degree-day-like units (degree-hour-like for hourly
+        resolution).
 
     Notes
     -----
-    The formula is ``max(0, a * (T_daily_mean - threshold)) + constant``
-    where ``T_daily_mean`` is the daily-averaged temperature.
+    The formula is ``max(0, a * (T - threshold)) + constant`` where ``T`` is
+    the temperature averaged over ``freq`` (daily by default).
     """
-    # Temperature is in Kelvin; take daily average
-    T = ds["temperature"]
-    T = T.assign_coords(
-        time=(T.coords["time"] + np.timedelta64(dt.timedelta(hours=hour_shift)))
-    )
-
-    T = T.resample(time="1D").mean(dim="time")
+    # Temperature is in Kelvin
+    T = _resample_temperature(ds, freq, hour_shift)
     threshold += 273.15
     cooling_demand = a * (T - threshold)
 
@@ -756,14 +809,19 @@ def cooling_demand(
     a: float = 1.0,
     constant: float = 0.0,
     hour_shift: float = 0.0,
+    freq: str | None = "1D",
     **params: Any,
 ) -> ConvertResult:
     """
-    Convert outside temperature into daily cooling demand using degree-day approximation.
+    Convert outside temperature into cooling demand using degree-day approximation.
 
     The formula is ``max(0, a * (T_daily_mean - threshold)) + constant``
     where ``T_daily_mean`` is the daily-averaged temperature. Output is in
-    degree-day-like units (scaled by *a*).
+    degree-day-like units (scaled by *a*). With *freq* the temperature can
+    instead be averaged over other periods, or not at all (``freq=None``),
+    to obtain sub-daily degree hours, e.g. to capture the afternoon peak of
+    cooling demand. The threshold is applied per grid cell before any spatial
+    aggregation.
 
     Since "daily average temperature" means different things in different time
     zones, you can provide *hour_shift* to redefine when the day starts.
@@ -785,14 +843,23 @@ def cooling_demand(
         (e.g. ventilation).
     hour_shift : float, default 0.0
         Time shift in hours relative to UTC for daily averaging.
+    freq : str or None, default "1D"
+        Period over which the temperature is averaged before the threshold is
+        applied, as a [pandas offset alias](https://pandas.pydata.org/docs/user_guide/timeseries.html#offset-aliases)
+        (passed to ``xarray.DataArray.resample``). The default ``"1D"`` gives
+        degree days, ``"3h"`` three-hourly values, and coarser periods such
+        as ``"W"`` or ``"MS"`` weekly or monthly values. ``None`` keeps the
+        native resolution of the cutout, giving degree hours; then
+        ``hour_shift`` has no effect. A frequency finer than the cutout
+        resolution (e.g. ``"30min"`` for hourly data) raises a ``ValueError``.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
     xr.DataArray
-        Daily cooling demand time-series in degree-day-like units.
+        Cooling demand time-series in degree-day-like units (daily by default).
 
     Warnings
     --------
@@ -808,7 +875,7 @@ def cooling_demand(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
     """
     return cutout.convert_and_aggregate(
         convert_func=convert_cooling_demand,
@@ -816,6 +883,7 @@ def cooling_demand(
         a=a,
         constant=constant,
         hour_shift=hour_shift,
+        freq=freq,
         **params,
     )
 
@@ -919,7 +987,7 @@ def solar_thermal(
         Storage temperature in °C.
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_and_aggregate`.
+        [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Returns
     -------
@@ -934,7 +1002,7 @@ def solar_thermal(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
@@ -1041,7 +1109,7 @@ def wind(
         False.
     interpolation_method : {"logarithmic", "power"}
         Law to interpolate wind speed to turbine hub height. Refer to
-        :py:func:`atlite.wind.extrapolate_wind_speed`.
+        [atlite.wind.extrapolate_wind_speed][].
     **params : Any
         Additional keyword arguments passed to `convert_and_aggregate`.
 
@@ -1050,7 +1118,7 @@ def wind(
     resource : xr.DataArray
         Wind generation time-series. Without aggregation, values are capacity
         factors (MWh/MWp). With aggregation and ``per_unit=False``, values are
-        in MW. See :py:func:`convert_and_aggregate` for details.
+        in MW. See [convert_and_aggregate][atlite.convert.convert_and_aggregate] for details.
 
     See Also
     --------
@@ -1059,11 +1127,11 @@ def wind(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
-    .. [1] Andresen G B, Søndergaard A A and Greiner M 2015 Energy 93, Part 1
+    [1] Andresen G B, Søndergaard A A and Greiner M 2015 Energy 93, Part 1
        1074 – 1088. doi:10.1016/j.energy.2015.09.071
 
     Examples
@@ -1201,7 +1269,7 @@ def irradiation(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
@@ -1226,9 +1294,10 @@ def convert_pv(
     ds: xr.Dataset,
     panel: dict[str, Any],
     orientation: Callable,
-    tracking: TrackingType,
+    tracking: TrackingType | None,
     trigon_model: TrigonModel = "simple",
     clearsky_model: ClearskyModel | None = "simple",
+    dc_ac_ratio: float | None = None,
 ) -> xr.DataArray:
     """
     Convert weather data to photovoltaic specific generation.
@@ -1247,6 +1316,9 @@ def convert_pv(
         Trigonometric irradiation model.
     clearsky_model : str or None, default "simple"
         Clear-sky model used for diffuse irradiation.
+    dc_ac_ratio : float, optional
+        Ratio of module (DC) capacity to inverter (AC) capacity. See
+        [pv][atlite.convert.pv].
 
     Returns
     -------
@@ -1263,7 +1335,10 @@ def convert_pv(
         clearsky_model=clearsky_model,
         tracking=tracking,
     )
-    return SolarPanelModel(ds, irradiation, panel)
+    da = SolarPanelModel(ds, irradiation, panel)
+    if dc_ac_ratio is not None:
+        da = (dc_ac_ratio * da).clip(max=1.0)
+    return da
 
 
 def pv(
@@ -1272,6 +1347,7 @@ def pv(
     orientation: OrientationName | dict[str, float] | Callable,
     tracking: TrackingType | None = None,
     clearsky_model: ClearskyModel | None = None,
+    dc_ac_ratio: float | None = None,
     **params: Any,
 ) -> ConvertResult:
     """
@@ -1284,7 +1360,7 @@ def pv(
     panel : str or dict
         Panel config dictionary with the parameters for the electrical
         model in [3]. Alternatively, a name accepted by
-        :py:func:`atlite.resource.get_solarpanelconfig`.
+        [atlite.resource.get_solarpanelconfig][].
     orientation : str, dict or callback
         Panel orientation can be chosen from either
         'latitude_optimal', a constant orientation {'slope': 0.0,
@@ -1302,6 +1378,15 @@ def pv(
         model. The default choice of None will choose dependending on
         data availability, since the 'enhanced' model also
         incorporates ambient air temperature and relative humidity.
+    dc_ac_ratio : float, optional
+        Ratio of module (DC) capacity to inverter (AC) capacity. If given,
+        the output of each grid cell is expressed per unit of AC capacity
+        and clipped at the inverter capacity before any aggregation. The
+        `inverter_efficiency` of the panel applies before the clipping, as
+        in [4]. Capacities in `layout` and the returned capacity then refer
+        to AC capacity, and so must cost assumptions used with the output.
+        The default None returns the output per unit of DC capacity without
+        an inverter limit.
     **params : Any
         Additional keyword arguments passed to `convert_and_aggregate`.
 
@@ -1310,7 +1395,7 @@ def pv(
     pv : xr.DataArray
         PV generation time-series. Without aggregation, values are capacity
         factors (unitless, 0–1). With aggregation and ``per_unit=False``,
-        values are in MW. See :py:func:`convert_and_aggregate` for details.
+        values are in MW. See [convert_and_aggregate][atlite.convert.convert_and_aggregate] for details.
 
     See Also
     --------
@@ -1321,7 +1406,7 @@ def pv(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
@@ -1335,6 +1420,9 @@ def pv(
     for the MPP Performance of Different Types of PV-Modules Applied for
     the Performance Check of Grid Connected Systems, Freiburg, June 2004.
     Eurosun (ISES Europe Solar Congress).
+
+    [4] Aron P. Dobos. PVWatts Version 5 Manual. NREL/TP-6A20-62641, 2014.
+    https://doi.org/10.2172/1158421
 
 
     Examples
@@ -1361,6 +1449,7 @@ def pv(
         orientation=orientation,
         tracking=tracking,
         clearsky_model=clearsky_model,
+        dc_ac_ratio=dc_ac_ratio,
         **params,
     )
 
@@ -1415,8 +1504,18 @@ def convert_csp(ds, installation):
         raise ValueError(f'Unknown CSP technology option "{tech}".')
 
     # Determine solar_position dependend efficiency for each grid cell and time step
-    efficiency = installation["efficiency"].interp(
-        altitude=solar_position["altitude"], azimuth=solar_position["azimuth"]
+    eff = installation["efficiency"].transpose("altitude", "azimuth")
+    interp = RegularGridInterpolator(
+        (eff["altitude"].values, eff["azimuth"].values),
+        eff.values,
+        bounds_error=False,
+    )
+    efficiency = xr.apply_ufunc(
+        lambda alt, az: interp((alt, az)),
+        solar_position["altitude"],
+        solar_position["azimuth"],
+        dask="parallelized",
+        output_dtypes=[eff.dtype],
     )
 
     # Thermal system output
@@ -1451,7 +1550,7 @@ def csp(
     installation : str or xr.DataArray
         CSP installation details determining the solar field efficiency
         dependent on the local solar position. Can be a name accepted by
-        :py:func:`atlite.resource.get_cspinstallationconfig` or an
+        [atlite.resource.get_cspinstallationconfig][] or an
         ``xr.DataArray`` with ``'azimuth'`` (rad) and ``'altitude'`` (rad)
         coordinates and an ``'efficiency'`` (p.u.) entry.
     technology : {"parabolic trough", "solar tower"} or None
@@ -1465,13 +1564,13 @@ def csp(
     -------
     csp : xr.DataArray
         CSP generation time-series in specific yield (kWh/kW_ref), clipped
-        to [0, 1]. See :py:func:`convert_and_aggregate` for details on
+        to [0, 1]. See [convert_and_aggregate][atlite.convert.convert_and_aggregate] for details on
         aggregation behaviour.
 
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     References
     ----------
@@ -1732,8 +1831,8 @@ def convert_line_rating(
     -------
     xr.DataArray or numpy.ndarray
         Maximum current per time step in ampere. When *ds* is an
-        ``xr.Dataset`` the result is aggregated across intersecting cells
-        via ``.min("spatial")``.
+        ``xr.Dataset`` with a ``spatial`` dimension, the result is aggregated
+        across intersecting cells via ``.min("spatial")``.
     """
     Ta = ds["temperature"]
     Tfilm = (Ta + Ts) / 2
@@ -1791,7 +1890,9 @@ def convert_line_rating(
     qs = alpha * Q * A * sin(Phi_s)
 
     Imax = sqrt((qc + qr - qs) / R)
-    return Imax.min("spatial") if isinstance(Imax, xr.DataArray) else Imax
+    if isinstance(Imax, xr.DataArray) and "spatial" in Imax.dims:
+        return Imax.min("spatial")
+    return Imax
 
 
 def line_azimuth_degrees(shape: Any) -> float:
@@ -1855,7 +1956,7 @@ def line_rating(
         Conductor absorptivity (dimensionless).
     **params : Any
         Additional keyword arguments passed to
-        :py:func:`convert_line_rating`.
+        [convert_line_rating][atlite.convert.convert_line_rating].
 
     Returns
     -------
@@ -1866,7 +1967,7 @@ def line_rating(
     Note
     ----
     This function also accepts all keyword arguments of
-    :py:func:`convert_and_aggregate`.
+    [convert_and_aggregate][atlite.convert.convert_and_aggregate].
 
     Example
     -------
@@ -1900,7 +2001,8 @@ def line_rating(
     if not isinstance(shapes, gpd.GeoSeries):
         shapes = gpd.GeoSeries(shapes).rename_axis("dim_0")
 
-    I = cutout.intersectionmatrix(shapes)
+    # CSR format orders the (line, cell) pairs by line
+    I = cutout.intersectionmatrix(shapes).tocsr()
     rows, cols = I.nonzero()
 
     data = cutout.data.stack(spatial=["y", "x"])
@@ -1918,19 +2020,31 @@ def line_rating(
     assert df.notnull().all().all(), "Nan values encountered."
     assert df.columns.equals(pd.Index(["psi", "R", "D", "Ts", "epsilon", "alpha"]))
 
-    dummy = xr.DataArray(np.full(len(data.time), np.nan), coords=(data.time,))
-    res = []
-    for i in range(len(df)):
-        cells_i = cols[rows == i]
-        if cells_i.size:
-            ds = data.isel(spatial=cells_i)
-            res.append(delayed(convert_line_rating)(ds, *df.iloc[i].values))
-        else:
-            res.append(dummy)
-    if show_progress:
-        with ProgressBar(minimum=2):
-            (computed,) = compute(res, **dask_kwargs)
-    else:
-        (computed,) = compute(res, **dask_kwargs)
+    # Compute the rating of each (line, cell) pair
+    pairs = data.isel(spatial=cols).rename(spatial="pair").chunk(pair=-1, time=100)
+    pair_params = {
+        k: xr.DataArray(v.values, dims="pair") for k, v in df.iloc[rows].items()
+    }
+    Imax = convert_line_rating(pairs, **pair_params)
 
-    return xr.concat(computed, dim=df.index).assign_attrs(units="A")
+    # Take the minimum over the cells of each line, ignoring NaN like ``.min()``.
+    # The pairs of each line are contiguous and start at ``starts``.
+    lines, starts = np.unique(rows, return_index=True)
+    Imax = xr.apply_ufunc(
+        lambda a: np.fmin.reduceat(a, starts, axis=-1),
+        Imax,
+        input_core_dims=[["pair"]],
+        output_core_dims=[["line"]],
+        dask="parallelized",
+        output_dtypes=[Imax.dtype],
+        dask_gufunc_kwargs={
+            "output_sizes": {"line": len(lines)},
+            "allow_rechunk": False,
+        },
+    )
+
+    # Lines without intersecting cells get NaN
+    Imax = Imax.assign_coords(line=lines).reindex(line=range(len(df)))
+    dim = df.index.name or "concat_dim"
+    Imax = Imax.rename(line=dim).assign_coords({dim: df.index}).transpose(dim, "time")
+    return maybe_progressbar(Imax, show_progress, **dask_kwargs).assign_attrs(units="A")

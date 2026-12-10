@@ -29,6 +29,8 @@ from xarray.testing import assert_allclose, assert_equal
 from atlite import Cutout
 from atlite.gis import (
     ExclusionContainer,
+    compute_indicatormatrix,
+    compute_intersectionmatrix,
     pad_extent,
     padded_transform_and_shape,
     regrid,
@@ -313,6 +315,33 @@ def test_pad_extent():
     padded_r, trans_r = pad_extent(src, dst_trans, src_trans, crs, crs)
     assert (padded_r == src).all()
     assert trans_r == dst_trans
+
+
+@pytest.mark.parametrize("longitude", [-179.99, 178])
+@pytest.mark.parametrize("leading_shape", [(), (2,)])
+def test_pad_extent_mollweide(longitude, leading_shape):
+    """Pad rasters whose corner lies outside the Mollweide domain."""
+    geometry = gpd.GeoSeries(
+        [box(longitude, 64, longitude + 1.99, 67)], crs=4326
+    ).to_crs("ESRI:54009")
+    transform, shape = padded_transform_and_shape(geometry.total_bounds, 10000)
+    src = np.ones(leading_shape + shape, dtype=np.uint8)
+    target = rio.Affine(0.3, 0, -180, 0, -0.3, 68)
+
+    padded, padded_transform = pad_extent(src, transform, target, "ESRI:54009", 4326)
+    pad_y = (padded.shape[-2] - src.shape[-2]) // 2
+    pad_x = (padded.shape[-1] - src.shape[-1]) // 2
+    assert pad_x == pad_y > 0
+    assert padded_transform * (pad_x, pad_y) == transform * (0, 0)
+    np.testing.assert_array_equal(padded[..., pad_y:-pad_y, pad_x:-pad_x], src)
+    assert padded.sum() == src.sum()
+
+
+def test_pad_extent_untransformable():
+    transform = rio.Affine(100, 0, 1e9, 0, -100, 1e9)
+    target = rio.Affine(0.3, 0, -180, 0, -0.3, 68)
+    with pytest.raises(ValueError, match="Cannot estimate the resolution"):
+        pad_extent(np.zeros((3, 4)), transform, target, "ESRI:54009", 4326)
 
 
 def test_indicator_matrix(ref):
@@ -721,3 +750,31 @@ class TestRasterBufferGeometry:
         })
         with pytest.raises(ValueError, match="Unsupported buffer geometry"):
             shape_availability(shapes, excluder)
+
+
+def test_compute_indicatormatrix_and_intersectionmatrix_non_default_index():
+    poly1 = box(0, 0, 1, 1)
+    poly2 = box(1, 0, 2, 1)
+    dest_poly = box(0, 0, 1.5, 1)
+
+    orig_default = gpd.GeoSeries([poly1, poly2])
+    dest_default = gpd.GeoSeries([dest_poly])
+    expected_indicator = compute_indicatormatrix(orig_default, dest_default)
+    expected_intersection = compute_intersectionmatrix(orig_default, dest_default)
+
+    orig_custom = gpd.GeoSeries([poly1, poly2], index=[10, 20])
+    dest_custom = gpd.GeoSeries([dest_poly], index=["target"])
+    res_indicator = compute_indicatormatrix(orig_custom, dest_custom)
+    res_intersection = compute_intersectionmatrix(orig_custom, dest_custom)
+
+    assert (res_indicator.toarray() == expected_indicator.toarray()).all()
+    assert (res_intersection.toarray() == expected_intersection.toarray()).all()
+
+    orig_reversed = gpd.GeoSeries([poly2, poly1], index=[1, 0])
+    res_indicator_rev = compute_indicatormatrix(orig_reversed, dest_default)
+    res_intersection_rev = compute_intersectionmatrix(orig_reversed, dest_default)
+
+    assert isclose(res_indicator_rev[0, 0], 0.5)
+    assert isclose(res_indicator_rev[0, 1], 1.0)
+    assert res_intersection_rev[0, 0] == 1.0
+    assert res_intersection_rev[0, 1] == 1.0
