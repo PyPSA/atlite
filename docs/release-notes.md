@@ -14,6 +14,12 @@ SPDX-License-Identifier: CC-BY-4.0
     To use the features already you have to install the `master` branch, e.g.
     `pip install git+https://github.com/pypsa/atlite`.
 
+### Features
+
+- Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
+  the temperature averaging period (default `"1D"`; `None` gives degree hours)
+  ([#553](https://github.com/PyPSA/atlite/pull/553)).
+
 ### Bug fixes
 
 - With `add_cutout_windspeed=True`, the zero-power cut-out is now added just above the
