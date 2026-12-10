@@ -14,21 +14,25 @@ import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import cdsapi
 import xarray as xr
+from numpy import atleast_1d
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from atlite._types import PathLike
 
 logger = logging.getLogger(__name__)
 
 
-def _area(coords: dict[str, xr.DataArray]) -> list[float]:
+def _area(coords: Mapping[Any, xr.DataArray]) -> list[float]:
     """
     Extract CDS API bounding box from coordinates.
 
     Parameters
     ----------
-    coords : dict[str, xr.DataArray]
+    coords : Mapping[Any, xr.DataArray]
         Coordinate arrays with 'x' (longitude) and 'y' (latitude).
 
     Returns
@@ -185,4 +189,91 @@ def open_with_grib_conventions(
 
     ds = safely_expand_dims(ds, ["valid_time", "pressure_level", "model_level"])
 
+    return ds
+
+
+def download_cds(
+    dataset: str,
+    request: dict[str, Any],
+    target: PathLike,
+    *,
+    url: str | None = None,
+    api_key: str | None = None,
+    **kwargs: Any,
+) -> Path:
+    """
+    Submit a request to a Copernicus data store and download the result to ``target``.
+
+    The file is written in the format the request asks for.
+
+    Parameters
+    ----------
+    dataset : str
+        Product name, e.g. 'reanalysis-era5-single-levels'.
+    request : dict
+        API request.
+    target : PathLike
+        File to write.
+    url : str, optional
+        API endpoint, e.g. 'https://ewds.climate.copernicus.eu/api'.
+        If None, ``CDSAPI_URL`` or ``~/.cdsapirc`` will be used.
+    api_key : str, optional
+        API key. If None, ``CDSAPI_KEY`` or ``~/.cdsapirc`` will be used.
+    **kwargs : Any
+        Further arguments for ``cdsapi.Client``.
+
+    Returns
+    -------
+    Path
+        ``target``.
+    """
+    timestr = "-".join(str(request[k]) for k in ("year", "month") if k in request)
+    variables = atleast_1d(request.get("variable", []))
+    varstr = "\n\t".join([f"{v} ({timestr})" for v in variables])
+    logger.info("CDS: Downloading variables\n\t%s\n", varstr)
+    client = cdsapi.Client(
+        url=url,
+        key=api_key,
+        info_callback=logger.debug,
+        debug=logging.root.level <= logging.DEBUG,
+        **kwargs,
+    )
+    client.retrieve(dataset, request, str(target))
+    return Path(target)
+
+
+def retrieve_dataset(
+    target: PathLike,
+    data_format: str,
+    chunks: dict[str, int] | None = None,
+    tmpdir: PathLike | None = None,
+) -> xr.Dataset:
+    """
+    Open a file downloaded with ``download_cds``.
+
+    Shared by the era5 and glofas ``retrieve_data`` functions.
+
+    Parameters
+    ----------
+    target : PathLike
+        Downloaded file.
+    data_format : str
+        Format requested from the API, e.g. 'grib' or 'netcdf'.
+    chunks : dict[str, int] or None, optional
+        Dask chunk specification for lazy loading.
+    tmpdir : PathLike or None, optional
+        If None, ``target`` is deleted via a finalizer once the dataset is
+        garbage collected.
+
+    Returns
+    -------
+    xr.Dataset
+        The downloaded data.
+    """
+    # Convert from grib to netcdf locally, same conversion as in CDS backend
+    if data_format.startswith("grib"):
+        return open_with_grib_conventions(target, chunks=chunks, tmpdir=tmpdir)
+    ds = xr.open_dataset(target, chunks=sanitize_chunks(chunks))
+    if tmpdir is None:
+        add_finalizer(ds, target)
     return ds

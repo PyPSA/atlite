@@ -13,44 +13,25 @@ from __future__ import annotations
 import logging
 import os
 import warnings
+from contextlib import nullcontext
 from tempfile import mkstemp
 from typing import TYPE_CHECKING, Any, Literal, cast
 
-import cdsapi
 import numpy as np
 import pandas as pd
 import xarray as xr
 from dask import compute, delayed
-from numpy import atleast_1d
 
-from atlite.datasets.cds_helper import (
-    _area,
-    add_finalizer,
-    open_with_grib_conventions,
-    sanitize_chunks,
-)
+from atlite.datasets.cds_helper import _area, download_cds, retrieve_dataset
 from atlite.gis import maybe_swap_spatial_dims
 from atlite.pv.solar_position import SolarPosition
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from contextlib import AbstractContextManager
 
     from dask.utils import SerializableLock
 
     from atlite._types import PathLike
-
-# Null context for running a with statements wihout any context
-try:
-    from contextlib import nullcontext
-except ImportError:
-    # for Python verions < 3.7:
-    import contextlib
-
-    @contextlib.contextmanager  # type: ignore[no-redef]
-    def nullcontext():  # noqa: D103
-        yield
-
 
 logger = logging.getLogger(__name__)
 
@@ -513,42 +494,18 @@ def retrieve_data(
     request: dict[str, Any] = {
         "product_type": ["reanalysis"],
         "download_format": "unarchived",
+        **updates,
     }
-    request.update(updates)
-
     assert {"year", "month", "variable"}.issubset(request), (
         "Need to specify at least 'variable', 'year' and 'month'"
     )
 
-    logger.debug("Requesting %s with API request: %s", product, request)
-
-    client = cdsapi.Client(
-        info_callback=logger.debug, debug=logging.root.level <= logging.DEBUG
-    )
-    result = client.retrieve(product, request)
-
-    cm: AbstractContextManager = nullcontext() if lock is None else lock
-
-    suffix = f".{request['data_format']}"
-    with cm:
-        fd, target = mkstemp(suffix=suffix, dir=tmpdir)
+    with lock or nullcontext():
+        fd, target = mkstemp(suffix=f".{request['data_format']}", dir=tmpdir)
         os.close(fd)
 
-        timestr = f"{request['year']}-{request['month']}"
-        variables = atleast_1d(request["variable"])
-        varstr = "\n\t".join([f"{v} ({timestr})" for v in variables])
-        logger.info("CDS: Downloading variables\n\t%s\n", varstr)
-        result.download(target)
-
-    # Convert from grib to netcdf locally, same conversion as in CDS backend
-    if request["data_format"] == "grib":
-        ds = open_with_grib_conventions(target, chunks=chunks, tmpdir=tmpdir)
-    else:
-        ds = xr.open_dataset(target, chunks=sanitize_chunks(chunks))
-        if tmpdir is None:
-            add_finalizer(ds, target)
-
-    return ds
+    download_cds(product, request, target)
+    return retrieve_dataset(target, request["data_format"], chunks, tmpdir)
 
 
 def get_data(
