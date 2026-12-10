@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import requests
+from requests.adapters import HTTPAdapter
 
 from atlite import Cutout
 from atlite.datasets import open_meteo
@@ -120,7 +121,7 @@ def test_values_land_in_their_grid_cell(cutout, api):
 
 
 def test_minutely_limit_is_waited_out(cutout, api, monkeypatch):
-    waits = []
+    waits: list[float] = []
     monkeypatch.setattr(open_meteo.time, "sleep", waits.append)
     api.limits = ["Minutely API request limit exceeded."]
     ds = open_meteo.get_data(cutout, "temperature")
@@ -129,7 +130,9 @@ def test_minutely_limit_is_waited_out(cutout, api, monkeypatch):
 
 
 def test_rate_limits_are_never_retried_silently():
-    retry = open_meteo._session().get_adapter("https://api.open-meteo.com").max_retries
+    adapter = open_meteo._session().get_adapter("https://api.open-meteo.com")
+    assert isinstance(adapter, HTTPAdapter)
+    retry = adapter.max_retries
     assert not retry.is_retry("GET", 429, has_retry_after=True)
     assert retry.is_retry("GET", 503)
 
