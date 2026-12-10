@@ -24,6 +24,9 @@ SPDX-License-Identifier: CC-BY-4.0
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
+- Add cutout argument `sarah_from_api` to download SARAH data from the EUMETSAT
+  Data Store. This adds the dependency `eumdac`
+  ([#560](https://github.com/PyPSA/atlite/pull/560)).
 
 ### Bug fixes
 

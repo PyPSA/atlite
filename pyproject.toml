@@ -47,6 +47,7 @@ dependencies = [
     "geopandas>=0.10.0",
     "cdsapi>=0.7.4",
     "cfgrib>=0.9.15.0",
+    "eumdac>=4",
     "h5netcdf>=1.6.1",
     "zarr>=3",
     "obstore>=0.9",

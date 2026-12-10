@@ -66,6 +66,23 @@ atlite supports two sources. See [Datasets](datasets.md) for how they differ.
    As an alternative, set the environment variables `CDSAPI_URL` and `CDSAPI_KEY`
    to the values in the `.cdsapirc` file.
 
+## SARAH credentials
+
+You need these only to download SARAH data with `sarah_from_api=True`.
+
+1. Create an account at <https://user.eumetsat.int/register>.
+2. Log in and copy the consumer key and consumer secret from <https://api.eumetsat.int/api-key/>.
+3. Save them once on your computer:
+
+    ``` bash
+    eumdac set-credentials <consumer_key> <consumer_secret>
+    ```
+
+These credentials are written to `~/.eumdac/credentials` as plain text in the following format:
+
+``` text
+<consumer_key>,<consumer_secret>
+```
 ## Computational resources
 
 atlite keeps resource requirements low. They increase with the size of the

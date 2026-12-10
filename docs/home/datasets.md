@@ -13,7 +13,7 @@ the `module` argument of [`atlite.Cutout`][atlite.Cutout].
 | --- | --- | --- | --- |
 | `era5-edh` | ERA5 via Earth Data Hub | All weather variables | Download, account needed |
 | `era5` | ERA5 via Climate Data Store | All weather variables | Download, account needed |
-| `sarah` | SARAH-2 | Solar radiation | Manual download |
+| `sarah` | SARAH | Solar radiation | Download, account needed |
 | `glofas` | GloFAS | River discharge | Download, CDS account needed |
 | `gebco` | GEBCO | Terrain height | Manual download |
 
@@ -46,9 +46,13 @@ atlite offers two sources for ERA5:
 The satellite-based [SARAH-2 dataset](https://wui.cmsaf.eu/safira/action/viewDoiDetails?acronym=SARAH_V002_01)
 of the EUMETSAT Satellite Application Facility on Climate Monitoring (CM SAF)
 contains solar radiation variables at higher resolution than ERA5. It
-complements ERA5, which provides the other variables. You must download the files
-manually and pass their directory as `sarah_dir`. See the
-[SARAH-2 example](../examples/create_cutout_SARAH.ipynb).
+complements ERA5, which provides the other variables. Pass the directory of
+manually downloaded files as `sarah_dir`, or set `sarah_from_api=True` to download
+SARAH-3 from the [EUMETSAT Data Store](https://user.eumetsat.int/catalogue/EO:EUM:DAT:0863/overview).
+The files always cover the full SARAH domain, so downloads are large for any
+cutout. Pass `sarah_dir` together with `sarah_from_api=True` to keep them for later
+cutouts. The download needs [EUMETSAT credentials](installation.md#sarah-credentials).
+See the [SARAH-2 example](../examples/create_cutout_SARAH.ipynb).
 
 ## GloFAS
 

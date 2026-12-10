@@ -6,14 +6,19 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import warnings
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+import eumdac
 import numpy as np
 import pandas as pd
 import xarray as xr
+from eumdac.cli_helpers import load_credentials
 from rasterio.warp import Resampling
 
 from atlite.gis import regrid
@@ -39,6 +44,67 @@ features = {
     ],
 }
 static_features: dict[str, list[str]] = {}
+
+collection_id = "EO:EUM:DAT:0863"
+max_parallel_downloads = 10
+
+
+def _download_product(product: Any, target: Path) -> None:
+    """Download a SARAH product archive and extract its NetCDF file to ``target``."""
+    archive = target.with_suffix(".zip")
+    partial_target = target.with_suffix(".part")
+    with product.open() as src, archive.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
+    with zipfile.ZipFile(archive) as zf:
+        (member,) = [n for n in zf.namelist() if n.endswith(".nc")]
+        with zf.open(member) as src, partial_target.open("wb") as dst:
+            shutil.copyfileobj(src, dst)
+    partial_target.replace(target)
+    archive.unlink()
+
+
+def retrieve_data(sarah_dir: str | PathLike, coords: dict[str, Any]) -> None:
+    """
+    Download missing SARAH files for the cutout period from the EUMETSAT Data Store.
+
+    Files already in ``sarah_dir`` are not downloaded again. Credentials are
+    read from the file written by ``eumdac set-credentials``.
+
+    Parameters
+    ----------
+    sarah_dir : str or PathLike
+        Directory to store the SARAH NetCDF files in.
+    coords : dict
+        Coordinate mapping with a ``"time"`` key whose index defines the
+        requested temporal range.
+    """
+    sarah_dir = Path(sarah_dir)
+    sarah_dir.mkdir(parents=True, exist_ok=True)
+    existing = {f.stem for f in sarah_dir.rglob("*.nc")}
+
+    time = coords["time"].to_index()
+    # daily products span midnight to midnight; searching noon to noon avoids neighbours
+    start = time[0].strftime("%Y-%m-%dT12:00:00Z")
+    end = time[-1].strftime("%Y-%m-%dT12:00:00Z")
+
+    token = eumdac.AccessToken(load_credentials())
+    collection = eumdac.DataStore(token).get_collection(collection_id)
+    products = [
+        product
+        for name in ["SISin*", "SIDin*"]
+        for product in collection.search(dtstart=start, dtend=end, title=name)
+        if str(product) not in existing
+    ]
+
+    logger.info(
+        "SARAH: Downloading %d files (%.1f GiB) from the EUMETSAT Data Store to %s",
+        len(products),
+        sum(product.size for product in products) / 1024**2,
+        sarah_dir,
+    )
+    with ThreadPoolExecutor(max_parallel_downloads) as executor:
+        targets = [sarah_dir / f"{product}.nc" for product in products]
+        list(executor.map(_download_product, products, targets))
 
 
 def get_filenames(sarah_dir: str | PathLike, coords: dict[str, Any]) -> pd.DataFrame:
@@ -218,8 +284,9 @@ def get_data(
     monthly_requests : bool, default False
         Whether to split requests by month.
     **creation_parameters
-        Must include ``sarah_dir``. Optional keys: ``parallel`` (bool),
-        ``sarah_interpolate`` (bool).
+        Must include ``sarah_dir`` unless ``sarah_from_api`` is True.
+        Optional keys: ``parallel`` (bool), ``sarah_interpolate`` (bool),
+        ``sarah_from_api`` (bool).
 
     Returns
     -------
@@ -232,7 +299,11 @@ def get_data(
     coords = cutout.coords
     chunks = cutout.chunks
 
-    sarah_dir = creation_parameters["sarah_dir"]
+    if creation_parameters.get("sarah_from_api"):
+        sarah_dir = creation_parameters.get("sarah_dir", tmpdir)
+        retrieve_data(sarah_dir, coords)
+    else:
+        sarah_dir = creation_parameters["sarah_dir"]
     creation_parameters.setdefault("parallel", False)
     creation_parameters.setdefault("sarah_interpolate", True)
 
