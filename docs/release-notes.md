@@ -14,6 +14,11 @@ SPDX-License-Identifier: CC-BY-4.0
     To use the features already you have to install the `master` branch, e.g.
     `pip install git+https://github.com/pypsa/atlite`.
 
+### Breaking
+
+- Rename the solar panel `KANENA` to `KANEKA`
+  ([#536](https://github.com/PyPSA/atlite/pull/536)).
+
 ### Features
 
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
@@ -25,6 +30,9 @@ SPDX-License-Identifier: CC-BY-4.0
 - Fix `convert_and_aggregate` failing when `matrix` is an `xarray.DataArray` and
   no `index` is given. The first dimension of `matrix` is now used as the index
   ([#557](https://github.com/PyPSA/atlite/pull/557)).
+- With `add_cutout_windspeed=True`, the zero-power cut-out is now added just above the
+  highest wind speed of the power curve instead of at it, so the power listed for that
+  wind speed still applies ([#554](https://github.com/PyPSA/atlite/pull/554)).
 
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
