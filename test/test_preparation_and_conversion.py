@@ -14,6 +14,7 @@ import os
 import sys
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -640,7 +641,7 @@ class TestGlofas:
     @staticmethod
     def test_download_cds(monkeypatch, tmp_path):
         """Arguments should be passed to cdsapi cleanly."""
-        calls = {}
+        calls: dict[str, Any] = {}
 
         class FakeClient:
             def __init__(self, **kwargs):
