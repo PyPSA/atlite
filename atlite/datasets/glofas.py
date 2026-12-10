@@ -11,36 +11,18 @@ https://ewds.climate.copernicus.eu/datasets/cems-glofas-historical?tab=overview
 import logging
 import os
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import mkstemp
 from typing import Any
 
-import cdsapi
 import numpy as np
 import xarray as xr
 from dask import compute, delayed
 from dask.utils import SerializableLock
-from numpy import atleast_1d
 
-from atlite.datasets.cds_helper import (
-    _area,
-    add_finalizer,
-    open_with_grib_conventions,
-    sanitize_chunks,
-)
+from atlite.datasets.cds_helper import _area, download_cds, retrieve_dataset
 from atlite.gis import maybe_swap_spatial_dims
-
-# Null context for running a with statements wihout any context
-try:
-    from contextlib import nullcontext
-except ImportError:
-    # for Python verions < 3.7:
-    import contextlib
-
-    @contextlib.contextmanager  # type: ignore[no-redef]
-    def nullcontext():  # noqa: D103
-        yield
-
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +30,9 @@ logger = logging.getLogger(__name__)
 crs = 4326
 
 dataset = "cems-glofas-historical"
+
+# Early Warning Data Store API link
+EWDS_URL = "https://ewds.climate.copernicus.eu/api"
 
 features = {"discharge": ["discharge"]}
 
@@ -145,35 +130,17 @@ def retrieve_data(
         "timespan": ["time_mean"],
         "data_format": "grib2",
         "download_format": "zip",
+        **updates,
     }
-    request.update(updates)
-
     assert {"year", "month", "variable"}.issubset(request), (
         "Need to specify at least 'variable', 'year' and 'month'"
     )
 
-    logger.debug("Requesting %s with API request: %s", product, request)
-    # Url needs to be set manually here, overrides url from .cdsapirc (for use with multiple modules)
-    client = cdsapi.Client(
-        info_callback=logger.debug,
-        debug=logging.root.level <= logging.DEBUG,
-        url="https://ewds.climate.copernicus.eu/api",
-    )
-    result = client.retrieve(product, request)
-
-    if lock is None:
-        lock = nullcontext()
-
-    suffix = f".{request['data_format']}"  # .netcdf or .grib
-    with lock:
-        fd, target = mkstemp(suffix=suffix, dir=tmpdir)
+    with lock or nullcontext():
+        fd, target = mkstemp(suffix=f".{request['data_format']}", dir=tmpdir)
         os.close(fd)
 
-        timestr = f"{request['year']}-{request['month']}"
-        variables = atleast_1d(request["variable"])
-        varstr = "\n\t".join([f"{v} ({timestr})" for v in variables])
-        logger.info("CDS: Downloading variables\n\t%s\n", varstr)
-        result.download(target)
+    download_cds(product, request, target, url=EWDS_URL)
 
     if request.get("download_format") == "zip":
         extract_dir = Path(target).parent / Path(target).stem
@@ -187,14 +154,7 @@ def retrieve_data(
             )
         target = str(matches[0])
 
-    # Convert from grib to netcdf locally, same conversion as in CDS backend
-    if request["data_format"] == "grib2":
-        ds = open_with_grib_conventions(target, chunks=chunks, tmpdir=tmpdir)
-    else:
-        ds = xr.open_dataset(target, chunks=sanitize_chunks(chunks))
-        if tmpdir is None:
-            add_finalizer(ds, target)
-    return ds
+    return retrieve_dataset(target, request["data_format"], chunks, tmpdir)
 
 
 def retrieval_times(coords, static=False, monthly_requests=False):

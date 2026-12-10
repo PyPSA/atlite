@@ -24,13 +24,14 @@ import os
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import xarray as xr
 from obstore.store import HTTPStore
 from zarr.storage import ObjectStore
 
+from atlite.datasets.cds_helper import _area
 from atlite.datasets.era5 import (
     _add_height,
     _process_influx,
@@ -42,7 +43,9 @@ from atlite.datasets.era5 import (
 
 if TYPE_CHECKING:
     from dask.utils import SerializableLock
+    from obstore.store import RetryConfig
 
+    from atlite._types import PathLike
     from atlite.cutout import Cutout
 
 
@@ -85,20 +88,39 @@ _EDH_URL = (
     "https://data.earthdatahub.destine.eu/era5/reanalysis-era5-single-levels-v0.zarr"
 )
 
+# we observed O(1) ClientPayloadError during multi h downloads
+_EDH_RETRY: RetryConfig = {
+    "max_retries": 8,
+    "retry_timeout": timedelta(minutes=10),
+    "backoff": {
+        "init_backoff": timedelta(seconds=5),
+        "max_backoff": timedelta(minutes=2),
+        "base": 2,
+    },
+}
 
-def _get_edh_auth_header() -> str:
+
+def _get_edh_auth_header(url: str = _EDH_URL, api_key: str | None = None) -> str:
     """
     Resolve EDH credentials and return the HTTP Basic ``Authorization`` header.
 
     Credential lookup order:
 
-    1. ``EARTHDATAHUB_API_KEY`` environment variable (login defaults to ``edh``).
-    2. ``./.netrc`` in the current working directory.
-    3. The user's home-directory netrc, resolved by [netrc][] itself
+    1. ``api_key`` (login defaults to ``edh``).
+    2. ``EARTHDATAHUB_API_KEY`` environment variable (login defaults to ``edh``).
+    3. ``./.netrc`` in the current working directory.
+    4. The user's home-directory netrc, resolved by [netrc][] itself
 
     Netrc files are parsed with [netrc][], which requires ``chmod 600`` on
     entries that carry a password. Shared by the obstore store opened in
     `_open_edh` and the connectivity probe in the test suite.
+
+    Parameters
+    ----------
+    url : str, optional
+        Earth Data Hub URL.
+    api_key : str, optional
+        DestinE API key.
 
     Returns
     -------
@@ -110,11 +132,11 @@ def _get_edh_auth_header() -> str:
     RuntimeError
         If no credentials are found.
     """
-    host = _EDH_URL.split("/")[2]
+    host = url.split("/")[2]
 
     login: str | None
     password: str | None
-    key = os.environ.get("EARTHDATAHUB_API_KEY")
+    key = api_key or os.environ.get("EARTHDATAHUB_API_KEY")
     if key:
         login, password = "edh", key
     else:
@@ -158,7 +180,11 @@ def _get_edh_auth_header() -> str:
     return f"Basic {token}"
 
 
-def _open_edh() -> xr.Dataset:
+def _open_edh(
+    url: str = _EDH_URL,
+    api_key: str | None = None,
+    retry: RetryConfig | None = None,
+) -> xr.Dataset:
     """
     Open the ERA5 dataset hosted on Earth Data Hub.
 
@@ -167,24 +193,26 @@ def _open_edh() -> xr.Dataset:
     and implements retries, which is important for large cutouts where we
     make hundreds of requests and one of them is likely to fail.
 
+    Parameters
+    ----------
+    url : str, optional
+        URL of the Zarr store.
+    api_key : str, optional
+        DestinE API key.
+    retry : obstore.store.RetryConfig, optional
+        Retry settings. Defaults to 8 retries with backoff from 5 s to 2 min.
+
     Returns
     -------
     xarray.Dataset
         Dataset object, dask-backed with the store's native
         ``(4320, 64, 64)`` chunks.
     """
+    auth = _get_edh_auth_header(url, api_key)
     store = HTTPStore.from_url(
-        _EDH_URL,
-        client_options={"default_headers": {"Authorization": _get_edh_auth_header()}},
-        retry_config={
-            "max_retries": 8,
-            "retry_timeout": timedelta(minutes=10),
-            "backoff": {
-                "init_backoff": timedelta(seconds=5),
-                "max_backoff": timedelta(minutes=2),
-                "base": 2,
-            },
-        },  # we observed O(1) ClientPayloadError during multi h downloads
+        url,
+        client_options={"default_headers": {"Authorization": auth}},
+        retry_config=retry or _EDH_RETRY,
     )
     ds = xr.open_dataset(ObjectStore(store, read_only=True), chunks={}, engine="zarr")
     for coord in ("number", "surface"):
@@ -193,9 +221,9 @@ def _open_edh() -> xr.Dataset:
     return ds
 
 
-def _subset_spatial(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
+def _subset_spatial(ds: xr.Dataset, area: list[float]) -> xr.Dataset:
     """
-    Select the cutout's bounding box and convert atlite coordinates to EDH coordinates.
+    Select a bounding box and convert atlite coordinates to EDH coordinates.
 
     atlite coordinate system:
         - x: -180:180
@@ -211,8 +239,9 @@ def _subset_spatial(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
         Dataset on the EDH grid with descending ``latitude`` coordinates and
         ascending ``longitude`` coordinates in the half-open interval
         ``[0, 360)``.
-    cutout : atlite.Cutout
-        Cutout defining the target bbox via its ``x``/``y`` coords.
+    area : list of float
+        Bounding box ``[north, west, south, east]`` in atlite coordinates,
+        as in CDS requests.
 
     Returns
     -------
@@ -220,20 +249,20 @@ def _subset_spatial(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
         Subset with ``latitude`` (descending) and ``longitude``
         rewrapped to -180..180 ascending.
     """
-    x = cutout.coords["x"].values
-    y = cutout.coords["y"].values
-
-    x_lo = float(x.min()) % 360
-    x_hi = float(x.max()) % 360
-    if x_lo <= x_hi:
+    north, west, south, east = area
+    x_lo = west % 360
+    x_hi = east % 360
+    if east - west >= 360:
+        sub = ds
+    elif x_lo <= x_hi:
         sub = ds.sel(longitude=slice(x_lo, x_hi))
     else:
         # bbox straddles the 0/360 seam — fetch the two halves and concat.
-        east = ds.sel(longitude=slice(x_lo, 360.0))
-        west = ds.sel(longitude=slice(0.0, x_hi))
-        sub = xr.concat([east, west], dim="longitude")
+        east_half = ds.sel(longitude=slice(x_lo, 360.0))
+        west_half = ds.sel(longitude=slice(0.0, x_hi))
+        sub = xr.concat([east_half, west_half], dim="longitude")
 
-    sub = sub.sel(latitude=slice(float(y.max()), float(y.min())))
+    sub = sub.sel(latitude=slice(north, south))
     new_lon = ((sub.longitude + 180) % 360) - 180
     sub = sub.assign_coords(longitude=new_lon)
     # Rewrapping can leave longitude non-monotonic (wide seam-straddling
@@ -324,8 +353,61 @@ def _load_feature(cutout: Cutout, feature: str, static: bool = False) -> xr.Data
     """
     ds = _open_edh()[_FEATURE_VARS[feature]]
     ds = ds.isel(valid_time=0, drop=True) if static else _subset_temporal(ds, cutout)
-    ds = _subset_spatial(ds, cutout)
+    ds = _subset_spatial(ds, _area(cutout.coords))
     return _rename_and_clean_coords(ds)
+
+
+def download_edh(
+    request: dict[str, Any],
+    target: PathLike,
+    *,
+    url: str = _EDH_URL,
+    api_key: str | None = None,
+    retry: RetryConfig | None = None,
+) -> Path:
+    """
+    Download a subset of the ERA5 Zarr store on Earth Data Hub to a netCDF file.
+
+    The variables are written as stored on EDH, without atlite processing.
+    The caller owns ``target``.
+
+    Parameters
+    ----------
+    request : dict
+        Selection, with CDS key names:
+
+        - ``variable``: EDH variable name or list of names.
+        - ``time``: ``(start, end)``, inclusive.
+        - ``area``: ``[north, west, south, east]``.
+          Longitudes are returned in -180..180.
+    target : PathLike
+        File to write.
+    url : str, optional
+        URL of the Zarr store.
+    api_key : str, optional
+        DestinE API key, see `_get_edh_auth_header`.
+    retry : obstore.store.RetryConfig, optional
+        Retry settings. Defaults to 8 retries with backoff from 5 s to 2 min.
+
+    Returns
+    -------
+    pathlib.Path
+        ``target``.
+
+    Examples
+    --------
+    >>> download_edh(
+    ...     {"variable": ["u10", "stl1"], "time": ("2013-01-01", "2013-01-01 23:00"),
+    ...      "area": [62, -4, 56, 1.5]},
+    ...     "era5.nc",
+    ... )
+    """
+    ds = _open_edh(url, api_key, retry)[list(np.atleast_1d(request["variable"]))]
+    ds = ds.sel(valid_time=slice(*request["time"]))
+    ds = _subset_spatial(ds, request["area"])
+    logger.info("EDH: Downloading %s to %s", list(ds.data_vars), target)
+    ds.to_netcdf(target)
+    return Path(target)
 
 
 def get_data_wind(cutout: Cutout) -> xr.Dataset:

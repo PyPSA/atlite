@@ -22,14 +22,21 @@ import pytest
 import urllib3
 import xarray as xr
 from dateutil.relativedelta import relativedelta
+from obstore.store import MemoryStore
 from shapely.geometry import LineString as Line
 from shapely.geometry import Point
+from zarr.storage import ObjectStore
 
 import atlite
 from atlite import Cutout
-from atlite.datasets import glofas
-from atlite.datasets.cds_helper import _area, sanitize_chunks
-from atlite.datasets.era5_edh import _EDH_URL, _get_edh_auth_header, get_data
+from atlite.datasets import cds_helper, era5_edh, glofas
+from atlite.datasets.cds_helper import _area, download_cds, sanitize_chunks
+from atlite.datasets.era5_edh import (
+    _EDH_URL,
+    _get_edh_auth_header,
+    download_edh,
+    get_data,
+)
 
 urllib3.disable_warnings()
 
@@ -630,6 +637,26 @@ class TestGlofas:
         np.testing.assert_array_equal(out.lon.values, out.x.values)  # lon mirrors x
         np.testing.assert_array_equal(out.lat.values, out.y.values)
 
+    @staticmethod
+    def test_download_cds(monkeypatch, tmp_path):
+        """Arguments should be passed to cdsapi cleanly."""
+        calls = {}
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                calls["client"] = kwargs
+
+            def retrieve(self, name, request, target):
+                calls["retrieve"] = (name, request, target)
+
+        monkeypatch.setattr(cds_helper.cdsapi, "Client", FakeClient)
+        request = {"variable": ["2m_temperature"], "year": "2013"}
+        target = tmp_path / "out.grib"
+        download_cds("product", request, target, api_key="k", retry_max=3)
+        assert calls["retrieve"] == ("product", request, str(target))
+        assert calls["client"]["key"] == "k"
+        assert calls["client"]["retry_max"] == 3
+
 
 @pytest.mark.skipif(
     not Path(SARAH_DIR).exists(), reason="'sarah_dir' is not a valid path"
@@ -796,6 +823,34 @@ class TestERA5EDH:
         """era5_edh should preserve coarser hourly sampling."""
         assert pd.infer_freq(cutout_era5_edh_3h_sampling.data.time) == "3h"
 
+    @staticmethod
+    def test_download_edh(edh_available, tmp_path):
+        """EDH downloads should be the expected subset."""
+        request = {
+            "variable": ["u10", "stl1"],
+            "time": ("2013-01-01 00:00", "2013-01-01 02:00"),
+            "area": [57, -1, 56, 1],
+        }
+        ds = xr.load_dataset(download_edh(request, tmp_path / "edh.nc"))
+        assert set(ds.data_vars) == {"u10", "stl1"}
+        # 3 hours, 57..56 N and -1..1 E (across the 0/360 seam) at 0.25 degrees
+        assert ds.sizes == {"valid_time": 3, "latitude": 5, "longitude": 9}
+        assert ds.to_dataarray().notnull().all()
+
+
+def _fake_edh_store(monkeypatch):
+    dims = ("valid_time", "latitude", "longitude")
+    coords = {
+        "valid_time": pd.date_range("2013-01-01", periods=4, freq="h"),
+        "latitude": np.arange(90.0, -90.5, -10.0),
+        "longitude": np.arange(0.0, 360.0, 10.0),
+    }
+    data = np.random.default_rng(0).random((4, 19, 36))
+    ds = xr.Dataset({"u10": (dims, data), "t2m": (dims, data)}, coords=coords)
+    store = MemoryStore()
+    ds.to_zarr(ObjectStore(store), zarr_format=2)
+    monkeypatch.setattr(era5_edh.HTTPStore, "from_url", lambda url, **kwargs: store)
+
 
 class TestERA5EDHOffline:
     """Unit tests for era5_edh that need neither network nor credentials."""
@@ -820,6 +875,12 @@ class TestERA5EDHOffline:
         assert _get_edh_auth_header() == expected
 
     @staticmethod
+    def test_auth_header_from_argument(monkeypatch):
+        monkeypatch.setenv("EARTHDATAHUB_API_KEY", "env-key")
+        expected = "Basic " + base64.b64encode(b"edh:arg-key").decode()
+        assert _get_edh_auth_header(api_key="arg-key") == expected
+
+    @staticmethod
     def test_auth_header_from_netrc(monkeypatch, tmp_path):
         monkeypatch.delenv("EARTHDATAHUB_API_KEY", raising=False)
         host = _EDH_URL.split("/")[2]
@@ -837,3 +898,31 @@ class TestERA5EDHOffline:
         monkeypatch.setattr(os.path, "expanduser", lambda _: str(tmp_path))
         with pytest.raises(RuntimeError, match="DestinE API key"):
             _get_edh_auth_header()
+
+    @staticmethod
+    def test_download_edh(monkeypatch, tmp_path):
+        """EDH downloads should subset across the 0/360 seam."""
+        _fake_edh_store(monkeypatch)
+        request = {
+            "variable": "u10",
+            "time": ("2013-01-01 01:00", "2013-01-01 02:00"),
+            "area": [20, -20, -20, 20],
+        }
+        ds = xr.load_dataset(download_edh(request, tmp_path / "edh.nc", api_key="k"))
+        assert list(ds.data_vars) == ["u10"]
+        assert ds.valid_time.size == 2
+        np.testing.assert_array_equal(ds.longitude, [-20, -10, 0, 10, 20])
+        np.testing.assert_array_equal(ds.latitude, [20, 10, 0, -10, -20])
+
+    @staticmethod
+    def test_download_edh_whole_globe(monkeypatch, tmp_path):
+        """A global area should select every longitude."""
+        _fake_edh_store(monkeypatch)
+        request = {
+            "variable": ["u10", "t2m"],
+            "time": ("2013-01-01", "2013-01-02"),
+            "area": [90, -180, -90, 180],
+        }
+        ds = xr.load_dataset(download_edh(request, tmp_path / "g.nc", api_key="k"))
+        assert ds.sizes == {"valid_time": 4, "latitude": 19, "longitude": 36}
+        assert (np.diff(ds.longitude) > 0).all()
