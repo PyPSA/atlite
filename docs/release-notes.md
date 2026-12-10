@@ -24,7 +24,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 - `Cutout.layout_from_capacity_list` no longer puts plants that lie on or before
   the first cell centre (westernmost column, southernmost row) into the last
-  column or row of the cutout.
+  column or row of the cutout ([#559](https://github.com/PyPSA/atlite/pull/559)).
 
 ## [v0.8.0](https://github.com/PyPSA/atlite/releases/tag/v0.8.0) (23rd November 2026)
 
