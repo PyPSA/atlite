@@ -78,6 +78,67 @@ from atlite.utils import CachedAttribute
 logger = logging.getLogger(__name__)
 
 
+def _uniform_spacing(coord: xr.DataArray, dim: str) -> float:
+    """
+    Return the uniform positive step size of a 1D spatial coordinate.
+
+    Returns
+    -------
+    float
+        Uniform positive grid step.
+
+    Raises
+    ------
+    ValueError
+        If ``coord`` is not 1D with >=2 finite, strictly increasing, uniform values.
+    """
+    raw = np.asarray(coord.values)
+    if raw.ndim != 1 or raw.size < 2:
+        raise ValueError(
+            f"Cutout '{dim}' must be 1D with at least 2 points (got shape {raw.shape})."
+        )
+    values = raw.astype(np.float64)
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"Cutout '{dim}' coordinate contains non-finite values.")
+    diffs = np.diff(values)
+    if not np.all(np.isfinite(diffs)):
+        raise ValueError(f"Cutout '{dim}' step size overflows finite precision.")
+    if np.any(diffs <= 0):
+        raise ValueError(
+            f"Cutout '{dim}' must be strictly increasing (min step: {float(np.min(diffs)):g})."
+        )
+    n_steps = values.size - 1
+    step = float(values[-1] / n_steps - values[0] / n_steps)
+    max_abs = float(np.max(np.abs(values)))
+    is_f32_like = np.issubdtype(raw.dtype, np.floating) and (
+        raw.dtype.itemsize < 8
+        or (
+            max_abs <= float(np.finfo(np.float32).max)
+            and np.array_equal(values, values.astype(np.float32).astype(np.float64))
+        )
+    )
+    if is_f32_like:
+        f_type = raw.dtype.type if raw.dtype.itemsize < 8 else np.float32
+        ulp = float(np.spacing(f_type(max_abs)))
+        diff_tol = min(max(1e-6 * step, 1.5 * ulp), 5e-3 * step)
+        pos_tol = min(max(1e-5 * step, 2.5 * ulp), 1e-2 * step)
+    else:
+        ulp64 = float(np.spacing(np.float64(max_abs)))
+        diff_tol = max(1e-6 * step, 16.0 * ulp64)
+        pos_tol = max(1e-5 * step, 16.0 * ulp64)
+
+    cum_err = np.cumsum(diffs - step)
+    if not (
+        np.all(np.abs(diffs - step) <= diff_tol) and np.all(np.abs(cum_err) <= pos_tol)
+    ):
+        raise ValueError(
+            f"Cutout '{dim}' coordinate is not uniformly spaced "
+            f"(step range: {float(np.min(diffs)):g} to {float(np.max(diffs)):g})."
+        )
+    rounded = float(round(step, 8))
+    return rounded if rounded > 0 and abs(rounded - step) <= 1e-5 * step else step
+
+
 class Cutout:
     """
     Cutout base class.
@@ -339,15 +400,25 @@ class Cutout:
 
     @property
     def dx(self) -> float:
-        """Spatial resolution on the x coordinates."""
-        x = self.coords["x"]
-        return float(round((x[-1] - x[0]).item() / (x.size - 1), 8))
+        """Spatial resolution on the x coordinates.
+
+        Raises
+        ------
+        ValueError
+            If ``x`` is not 1D, finite, strictly increasing, and uniform.
+        """  # noqa: DOC502 (raised by _uniform_spacing)
+        return _uniform_spacing(self.coords["x"], "x")
 
     @property
     def dy(self) -> float:
-        """Spatial resolution on the y coordinates."""
-        y = self.coords["y"]
-        return round((y[-1] - y[0]).item() / (y.size - 1), 8)  # type: ignore[no-any-return]
+        """Spatial resolution on the y coordinates.
+
+        Raises
+        ------
+        ValueError
+            If ``y`` is not 1D, finite, strictly increasing, and uniform.
+        """  # noqa: DOC502 (raised by _uniform_spacing)
+        return _uniform_spacing(self.coords["y"], "y")
 
     @property
     def dt(self) -> str | None:
@@ -384,10 +455,16 @@ class Cutout:
             Frame with coordinate columns 'x' and 'y', and geometries of the
             corresponding grid cells.
 
-        """
+        Raises
+        ------
+        ValueError
+            If ``x`` or ``y`` coordinates are not strictly increasing and
+            uniformly spaced with at least 2 points.
+
+        """  # noqa: DOC502 (raised via self.dx / self.dy)
         xs, ys = np.meshgrid(self.coords["x"], self.coords["y"])
         coords = np.asarray((np.ravel(xs), np.ravel(ys))).T
-        span = (coords[self.shape[1] + 1] - coords[0]) / 2
+        span = np.array([self.dx, self.dy]) / 2
         cells = [box(*c) for c in np.hstack((coords - span, coords + span))]
         return gpd.GeoDataFrame(
             {"x": coords[:, 0], "y": coords[:, 1], "geometry": cells},
@@ -513,28 +590,40 @@ class Cutout:
         str
             Human-readable summary of the cutout.
         """
-        start = np.datetime_as_string(self.coords["time"].values[0], unit="D")
-        end = np.datetime_as_string(self.coords["time"].values[-1], unit="D")
+
+        def _axis_line(dim: str) -> str:
+            raw = np.asarray(self.coords[dim].values)
+            flat = raw.ravel()
+            if raw.size == 0:
+                bstr = "empty"
+            elif raw.ndim == 0:
+                bstr = f"{float(flat[0]):.2f}"
+            else:
+                bstr = f"{float(flat[0]):.2f} ⟷ {float(flat[-1]):.2f}"
+            try:
+                sstr = f"{getattr(self, f'd{dim}'):.2f}"
+            except ValueError as err:
+                if raw.ndim != 1 or raw.size < 2:
+                    sstr = "n/a"
+                elif "not uniformly spaced" in str(err):
+                    sstr = "non-uniform"
+                else:
+                    sstr = "invalid"
+            return f" {dim} = {bstr}, d{dim} = {sstr}"
+
+        t = np.asarray(self.coords["time"].values)
+        tf = t.ravel()
+        t_str = (
+            f"{np.datetime_as_string(tf[0], unit='D')} ⟷ {np.datetime_as_string(tf[-1], unit='D')}"
+            if t.size
+            else "empty"
+        )
+        dt_str = "None" if t.ndim != 1 or t.size < 3 else str(self.dt)
+        feats = list(self.prepared_features.index.unique("feature"))
         return (
-            '<Cutout "{}">\n'
-            " x = {:.2f} ⟷ {:.2f}, dx = {:.2f}\n"
-            " y = {:.2f} ⟷ {:.2f}, dy = {:.2f}\n"
-            " time = {} ⟷ {}, dt = {}\n"
-            " module = {}\n"
-            " prepared_features = {}".format(
-                self.name,
-                self.coords["x"].values[0],
-                self.coords["x"].values[-1],
-                self.dx,
-                self.coords["y"].values[0],
-                self.coords["y"].values[-1],
-                self.dy,
-                start,
-                end,
-                self.dt,
-                self.module,
-                list(self.prepared_features.index.unique("feature")),
-            )
+            f'<Cutout "{self.name}">\n{_axis_line("x")}\n{_axis_line("y")}\n'
+            f" time = {t_str}, dt = {dt_str}\n module = {self.module}\n"
+            f" prepared_features = {feats}"
         )
 
     def indicatormatrix(

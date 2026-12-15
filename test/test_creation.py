@@ -199,3 +199,99 @@ def test_layout_from_capacity_list_edge_cells(ref):
     assert layout.sel(x=x[-1], y=y[0]) == 8.0
     assert layout.sel(x=x[-1], y=y[-1]) == 16.0
     assert layout.sum() == data["Capacity"].sum()
+
+
+def _base_cutout(tmp_path):
+    return Cutout(
+        tmp_path / "b.nc", module="era5", bounds=(0, 50, 3, 53), dx=1, dy=1, time=TIME
+    )
+
+
+def _cutout_with_xy(tmp_path, xs, ys=None):
+    ds = _base_cutout(tmp_path).data.drop_vars(["lon", "lat"], errors="ignore")
+    ds = ds.reindex(x=np.arange(len(xs))).assign_coords(x=xs)
+    if ys is not None:
+        ds = ds.reindex(y=np.arange(len(ys))).assign_coords(y=ys)
+    return Cutout(tmp_path / "custom.nc", data=ds)
+
+
+def test_non_uniform_spatial_resolution_raises(tmp_path):
+    base = _base_cutout(tmp_path)
+    for dim, sel_kw, ok_dim, label in [
+        ("dx", {"x": [0, 1, 3]}, "dy", "dx = non-uniform"),
+        ("dy", {"y": [50, 51, 53]}, "dx", "dy = non-uniform"),
+    ]:
+        bad = base.sel(**sel_kw)
+        assert getattr(bad, ok_dim) == 1.0 and label in repr(bad)
+        for prop in (dim, "extent", "bounds", "transform", "transform_r", "grid"):
+            with pytest.raises(ValueError, match="not uniformly spaced"):
+                getattr(bad, prop)
+
+    rec = base.sel(x=[0, 1, 3]).sel(x=[0, 1])
+    assert rec.dx == 1.0
+    assert rec.grid.geometry.iloc[1].centroid.x == pytest.approx(
+        rio.transform.xy(rec.transform, 0, 1)[0]
+    )
+
+
+def test_spatial_resolution_edge_cases(tmp_path):
+    base = _base_cutout(tmp_path)
+    for sel_arg, tok in [([0], "n/a"), (0, "n/a"), ([], "x = empty, dx = n/a")]:
+        sub = base.sel(x=sel_arg)
+        assert tok in repr(sub)
+        with pytest.raises(ValueError, match="at least 2 points"):
+            _ = sub.dx
+    for n_t in (1, 2):
+        assert "dt = None" in repr(base.sel(time=base.coords["time"].values[:n_t]))
+
+    split = np.r_[-180.0, -180.0 + np.cumsum([0.25024] * 720 + [0.24976] * 720)]
+    t = np.linspace(0.0, 1.0, 2000)
+    gl = np.polynomial.legendre.leggauss(96)[0]
+    nu = ("not uniformly spaced", "dx = non-uniform")
+    for bad_x, (match, label) in [
+        ([3.0, 2.0, 1.0], ("strictly increasing", "dx = invalid")),
+        ([0.0, 1.0, 1.0], ("strictly increasing", "dx = invalid")),
+        ([0.0, np.nan, 2.0], ("non-finite", "dx = invalid")),
+        ([0.0, 1.0, np.inf], ("non-finite", "dx = invalid")),
+        ([0.0, 0.25, 0.5, 0.7503, 1.0003], nu),
+        ([0.0, 1e-13, 3e-13], nu),
+        ([4e6, 4e6 + 4.0, 4e6 + 9.0, 4e6 + 12.0], nu),
+        ([4e6, 4e6 + 100.0, 4e6 + 201.0, 4e6 + 300.0], nu),
+        (split, nu),
+        (10.0 * t + 0.002 * t * (1.0 - t), nu),
+        (np.sort(np.rad2deg(np.arcsin(gl)))[60:80], nu),
+    ]:
+        bad = _cutout_with_xy(tmp_path, np.asarray(bad_x))
+        assert label in repr(bad)
+        with pytest.raises(ValueError, match=match):
+            _ = bad.dx
+
+    for coords, exp in [
+        (np.array([0.0, 1e-9, 2e-9, 3e-9]), 1e-9),
+        (np.array([0.0, 6e-9, 12e-9]), 6e-9),
+        (np.array([0, 1, 2], dtype=np.int64), 1.0),
+        (np.array([-1e308, 0.0, 1e308]), 1e308),
+    ]:
+        assert _cutout_with_xy(tmp_path, coords).dx == pytest.approx(exp)
+
+
+@pytest.mark.parametrize(
+    ("rng", "promote"),
+    [
+        ((-180.0, -178.0, 0.05), False),
+        ((178.0, 180.0, 0.01), True),
+        ((4e6, 4.01e6, 100.3), True),
+    ],
+)
+def test_float32_uniform_coordinates_allowed(tmp_path, rng, promote):
+    xs_f32 = np.arange(*rng, dtype=np.float64).astype(np.float32)
+    assert len(np.unique(np.diff(xs_f32.astype(np.float64)))) > 1
+    xs = xs_f32.astype(np.float64) if promote else xs_f32
+    ys = np.array([50.0, 50.05], dtype=np.float32)
+    cutout = _cutout_with_xy(tmp_path, xs, ys.astype(np.float64) if promote else ys)
+    assert cutout.dx == pytest.approx(rng[2], rel=1e-4)
+    assert cutout.dy == pytest.approx(0.05, rel=1e-4)
+    for col in (1, len(xs) // 2, len(xs) - 1):
+        assert cutout.grid.geometry.iloc[col].centroid.x == pytest.approx(
+            rio.transform.xy(cutout.transform, 0, col)[0], abs=5e-3 * rng[2]
+        )
