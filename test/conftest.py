@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from dateutil.relativedelta import relativedelta
+from synthetic import make_synthetic_basins, make_synthetic_cutout
 
 from atlite import Cutout
 from atlite.datasets.era5_edh import _EDH_URL, _get_edh_auth_header
@@ -23,6 +24,7 @@ TIME = "2013-01-01"
 BOUNDS = (-4, 56, 1.5, 62)
 SARAH_DIR = os.getenv("SARAH_DIR", "/home/vres/climate-data/sarah_v2")
 GEBCO_PATH = os.getenv("GEBCO_PATH", "/home/vres/climate-data/GEBCO_2014_2D.nc")
+SYNTHETIC_TIME = slice("2013-01-01", "2013-01-07")
 
 CDS_API_CONFIGURED = bool(os.environ.get("CDSAPI_URL") and os.environ.get("CDSAPI_KEY"))
 
@@ -291,3 +293,24 @@ def cutout_gebco(cutouts_path):
     )
     cutout.prepare()
     return cutout
+
+
+# Synthetic data for offline tests: built in memory, no download, no file.
+@pytest.fixture(scope="session")
+def synthetic_cutout(cutouts_path):
+    # One week of hourly weather.
+    return make_synthetic_cutout(cutouts_path / "synthetic.nc", time=SYNTHETIC_TIME)
+
+
+@pytest.fixture(scope="session")
+def synthetic_cutout_3h(cutouts_path):
+    # The same week in three-hour steps.
+    return make_synthetic_cutout(
+        cutouts_path / "synthetic_3h.nc", time=SYNTHETIC_TIME, step="3h"
+    )
+
+
+@pytest.fixture(scope="session")
+def synthetic_basins():
+    # River basins that fit the synthetic cutouts.
+    return make_synthetic_basins()
