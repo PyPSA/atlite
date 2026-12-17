@@ -12,6 +12,7 @@ import xarray as xr
 
 from atlite import Cutout
 from atlite.migrate import main, migrate_cutout
+from atlite.pv.solar_position import SolarPosition
 from atlite.schema import (
     CUTOUT_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
@@ -75,7 +76,7 @@ def test_missing_attribute_is_version_zero(tmp_path):
 def test_outdated_version_warns_with_commands(tmp_path):
     """Loading an outdated cutout warns and shows the shell and Python migration commands."""
     path = write_cutout(tmp_path / "legacy.nc")
-    output = tmp_path / "legacy-v1.nc"
+    output = tmp_path / f"legacy-v{CUTOUT_SCHEMA_VERSION}.nc"
     with pytest.warns(OutdatedCutoutWarning) as record:
         cutout = Cutout(path)
     assert cutout.schema_version == 0
@@ -223,3 +224,50 @@ def test_prepare_rejects_schema_attribute_in_source_data(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match=SCHEMA_VERSION_ATTR):
         cutout.prepare(tmpdir=tmp_path, features="wind")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["current.nc"]
+
+
+def test_migrate_v1_to_v2_relabels_era5_accumulations(tmp_path, monkeypatch):
+    """ERA5 accumulations move one hour earlier and the solar position to the period midpoint."""
+    variables = {
+        "influx_toa": "era5",
+        "influx_direct": "sarah",
+        "solar_altitude": "sarah",
+        "solar_azimuth": "sarah",
+    }
+    time = pd.date_range("2013-06-01 08:00", periods=3, freq="h")
+    old = xr.Dataset(
+        dict.fromkeys(variables, (("time", "y", "x"), np.arange(3.0).reshape(3, 1, 1))),
+        coords={
+            "time": time,
+            "y": [50.0],
+            "x": [10.0],
+            "lat": ("y", [50.0]),
+            "lon": ("x", [10.0]),
+        },
+        attrs={
+            "module": ["sarah", "era5"],
+            "prepared_features": ["influx"],
+            SCHEMA_VERSION_ATTR: 1,
+        },
+    )
+    for v, module in variables.items():
+        old[v].attrs.update(module=module, feature="influx")
+    path = tmp_path / "v1.nc"
+    old.to_netcdf(path)
+    # The hour after the cutout, downloaded with the module in practice
+    monkeypatch.setattr(
+        "atlite.migrate._fetch_last_hour", lambda ds, acc: acc.isel(time=[-1]) * 0 + 9
+    )
+
+    migrate_cutout(path, in_place=True)
+    with xr.open_dataset(path) as new:
+        new.load()
+    assert read_schema_version(path) == 2
+    np.testing.assert_array_equal(new["influx_toa"].squeeze(), [1, 2, 9])
+    xr.testing.assert_identical(new["influx_direct"], old["influx_direct"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        sp = SolarPosition(old.drop_vars(["solar_altitude", "solar_azimuth"]), "30min")
+    np.testing.assert_allclose(
+        new["solar_altitude"], sp["altitude"].transpose("time", "y", "x")
+    )

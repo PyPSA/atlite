@@ -18,6 +18,12 @@ SPDX-License-Identifier: CC-BY-4.0
 
 - Rename the solar panel `KANENA` to `KANEKA`
   ([#536](https://github.com/PyPSA/atlite/pull/536)).
+- Values labelled `t` now represent the period that starts at `t`, as in pandas and
+  PyPSA: ERA5 radiation and runoff move one hour earlier, and the solar position
+  moves to the middle of each period (cutout schema version 2). Migrate older
+  cutouts with `python -m atlite.migrate`
+  ([#523](https://github.com/PyPSA/atlite/issues/523),
+  [#355](https://github.com/PyPSA/atlite/issues/355)).
 
 ### Features
 
@@ -27,6 +33,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug fixes
 
+- GloFAS cutouts now include their last day.
 - Fix `convert_and_aggregate` failing when `matrix` is an `xarray.DataArray` and
   no `index` is given. The first dimension of `matrix` is now used as the index
   ([#557](https://github.com/PyPSA/atlite/pull/557)).

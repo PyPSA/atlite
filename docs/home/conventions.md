@@ -34,13 +34,17 @@ therefore covers longitudes from 4.875° to 10.125° and latitudes from
 array([ 4.875, 10.125, 29.875, 35.125])
 ```
 
-## Time points
+## Time
 
-Following the ERA5 convention, the time index of time-dependent data refers to
-the **end** of the period over which the data is averaged. For a time resolution
-of 1 hour, the time index 12:00 refers to the average from 11:00 to 12:00.
+All times are in UTC. In hourly cutouts, a value labelled `t` represents the
+hour from `t` to `t+1h`, as in [`pandas`](https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.resample.html):
 
-Other datasets do not necessarily follow this convention. SARAH data, for
-example, are instantaneous values: the time index 12:00 refers to the value at
-12:00. atlite takes such differences into account to align datasets before it
-merges them.
+- ERA5 radiation and runoff are means over this hour. ERA5 stores them at the end
+  of the hour ([ERA5 documentation](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation)),
+  so atlite downloads one more hour and labels them by the start.
+- SARAH radiation is the mean of the satellite images at `t` and `t+30min`.
+- The solar position is calculated for the middle of the hour.
+- ERA5 temperature and wind are the values at `t`.
+
+Cutouts with a schema version below 2 label ERA5 radiation and runoff by the end
+of the hour. [Migrate them](migrating-cutouts.md) or create them again.

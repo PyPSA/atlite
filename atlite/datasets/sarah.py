@@ -251,7 +251,8 @@ def get_data(
         interpolate(ds) if creation_parameters["sarah_interpolate"] else ds.fillna(0),
     )
 
-    if cutout.dt not in ["30min", "30T"]:
+    hourly = cutout.dt not in ["30min", "30T"]
+    if hourly:
         ds = hourly_mean(ds)
 
     if (cutout.dx != dx) or (cutout.dy != dy):
@@ -269,7 +270,7 @@ def get_data(
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        sp = SolarPosition(ds, time_shift="0H")
+        sp = SolarPosition(ds, time_shift="30min" if hourly else "15min")
     sp = sp.rename({v: f"solar_{v}" for v in sp.data_vars})
 
     return xr.merge([ds, sp])
