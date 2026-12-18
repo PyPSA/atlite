@@ -82,7 +82,8 @@ def _migrate_v1_to_v2(path: Path) -> None:
 
     ERA5 accumulations move from the end to the start of their hour, which
     needs the hour after the cutout from the cutout's module. The solar
-    position moves to the midpoint of each period.
+    position moves to the midpoint of each period, or for SARAH to the mean
+    time of its 30-minute samples.
 
     Raises
     ------
@@ -105,9 +106,12 @@ def _migrate_v1_to_v2(path: Path) -> None:
 
         new = xr.Dataset()
         if set(geometry) <= set(ds.data_vars):
+            shift = step / 2
+            if ds["solar_altitude"].attrs["module"] == "sarah":
+                shift -= pd.Timedelta(15, "min")
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DeprecationWarning)
-                sp = SolarPosition(ds.drop_vars(geometry), time_shift=step / 2)
+                sp = SolarPosition(ds.drop_vars(geometry), time_shift=shift)
             new = sp.rename({v: f"solar_{v}" for v in sp.data_vars})
         if acc.data_vars:
             # The value labelled t+1h is the accumulation over [t, t+1h)

@@ -64,7 +64,7 @@ Migration is not guaranteed to be possible for all cutouts.
 | --- | --- |
 | 0 | Cutouts written before schema versions were introduced. |
 | 1 | Adds the `atlite_cutout_schema_version` attribute. |
-| 2 | Labels every value by the start of its period and evaluates the solar position at the period midpoint ([Conventions](conventions.md#time)). |
+| 2 | Labels every value by the start of its period and evaluates the solar position at the period midpoint, for SARAH at the mean time of its samples ([Conventions](conventions.md#time)). |
 
 ## Checking the schema version
 

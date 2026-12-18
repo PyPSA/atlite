@@ -270,7 +270,8 @@ def get_data(
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        sp = SolarPosition(ds, time_shift="30min" if hourly else "15min")
+        # Radiation labelled t is the mean of the samples at t (and t+30min if hourly)
+        sp = SolarPosition(ds, time_shift="15min" if hourly else "0min")
     sp = sp.rename({v: f"solar_{v}" for v in sp.data_vars})
 
     return xr.merge([ds, sp])

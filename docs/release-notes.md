@@ -20,8 +20,8 @@ SPDX-License-Identifier: CC-BY-4.0
   ([#536](https://github.com/PyPSA/atlite/pull/536)).
 - Values labelled `t` now represent the period that starts at `t`, as in pandas and
   PyPSA: ERA5 radiation and runoff move one hour earlier, and the solar position
-  moves to the middle of each period (cutout schema version 2). Migrate older
-  cutouts with `python -m atlite.migrate`
+  moves to the middle of each period, for SARAH to the mean time of its samples
+  (cutout schema version 2). Migrate older cutouts with `python -m atlite.migrate`
   ([#523](https://github.com/PyPSA/atlite/issues/523),
   [#355](https://github.com/PyPSA/atlite/issues/355)).
 

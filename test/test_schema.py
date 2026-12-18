@@ -226,13 +226,18 @@ def test_prepare_rejects_schema_attribute_in_source_data(tmp_path, monkeypatch):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["current.nc"]
 
 
-def test_migrate_v1_to_v2_relabels_era5_accumulations(tmp_path, monkeypatch):
-    """ERA5 accumulations move one hour earlier and the solar position to the period midpoint."""
+@pytest.mark.parametrize(
+    ("solar_module", "shift"), [("era5", "30min"), ("sarah", "15min")]
+)
+def test_migrate_v1_to_v2_relabels_era5_accumulations(
+    tmp_path, monkeypatch, solar_module, shift
+):
+    """ERA5 accumulations move one hour earlier and the solar position to the radiation's mean time."""
     variables = {
         "influx_toa": "era5",
         "influx_direct": "sarah",
-        "solar_altitude": "sarah",
-        "solar_azimuth": "sarah",
+        "solar_altitude": solar_module,
+        "solar_azimuth": solar_module,
     }
     time = pd.date_range("2013-06-01 08:00", periods=3, freq="h")
     old = xr.Dataset(
@@ -267,7 +272,7 @@ def test_migrate_v1_to_v2_relabels_era5_accumulations(tmp_path, monkeypatch):
     xr.testing.assert_identical(new["influx_direct"], old["influx_direct"])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        sp = SolarPosition(old.drop_vars(["solar_altitude", "solar_azimuth"]), "30min")
+        sp = SolarPosition(old.drop_vars(["solar_altitude", "solar_azimuth"]), shift)
     np.testing.assert_allclose(
         new["solar_altitude"], sp["altitude"].transpose("time", "y", "x")
     )

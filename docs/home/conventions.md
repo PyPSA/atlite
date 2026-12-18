@@ -42,8 +42,10 @@ hour from `t` to `t+1h`, as in [`pandas`](https://pandas.pydata.org/docs/referen
 - ERA5 radiation and runoff are means over this hour. ERA5 stores them at the end
   of the hour ([ERA5 documentation](https://confluence.ecmwf.int/display/CKB/ERA5%3A+data+documentation)),
   so atlite downloads one more hour and labels them by the start.
-- SARAH radiation is the mean of the satellite images at `t` and `t+30min`.
-- The solar position is calculated for the middle of the hour.
+- SARAH radiation is the mean of the instantaneous satellite images at `t` and
+  `t+30min`. atlite calculates its solar position at `t+15min`, the mean time of
+  the images.
+- For ERA5, the solar position is calculated for the middle of the hour.
 - ERA5 temperature and wind are the values at `t`.
 
 Cutouts with a schema version below 2 label ERA5 radiation and runoff by the end

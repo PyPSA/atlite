@@ -156,7 +156,7 @@ def outdated_cutout_message(version: int, path: PathLike | None = None) -> str:
     """
     time_labels = (
         "Its ERA5 radiation and runoff are labelled by the end of their hour, "
-        "and its solar position is not at the middle of each period. "
+        "and its solar position is not centred on the radiation. "
         if version < 2
         else ""
     )
