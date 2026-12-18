@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 from obstore.store import HTTPStore
 from zarr.storage import ObjectStore
@@ -35,6 +36,7 @@ from atlite.datasets.era5 import (
     _add_height,
     _process_influx,
     _process_wind,
+    accumulated_features,
     sanitize_influx,
     sanitize_runoff,
     sanitize_wind,
@@ -243,7 +245,7 @@ def _subset_spatial(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
     return sub
 
 
-def _subset_temporal(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
+def _subset_temporal(ds: xr.Dataset, cutout: Cutout, feature: str) -> xr.Dataset:
     """
     Select the cutout's time slice.
 
@@ -253,13 +255,18 @@ def _subset_temporal(ds: xr.Dataset, cutout: Cutout) -> xr.Dataset:
         Dataset with a ``valid_time`` coordinate.
     cutout : atlite.Cutout
         Cutout defining the target time range.
+    feature : str
+        Feature name. Accumulated features are selected one hour later, since
+        the hour [t, t+1h) is accumulated in the value labelled t+1h.
 
     Returns
     -------
     xarray.Dataset
         Subset with the time axis renamed to ``time``.
     """
-    t = cutout.coords["time"].values
+    t = cutout.coords["time"].to_index()
+    if feature in accumulated_features:
+        t = t + pd.Timedelta(1, "h")
     sub = ds.sel(valid_time=slice(t[0], t[-1]))
     return sub.rename({"valid_time": "time"})
 
@@ -323,7 +330,11 @@ def _load_feature(cutout: Cutout, feature: str, static: bool = False) -> xr.Data
         ``cutout.chunks``.
     """
     ds = _open_edh()[_FEATURE_VARS[feature]]
-    ds = ds.isel(valid_time=0, drop=True) if static else _subset_temporal(ds, cutout)
+    ds = (
+        ds.isel(valid_time=0, drop=True)
+        if static
+        else _subset_temporal(ds, cutout, feature)
+    )
     ds = _subset_spatial(ds, cutout)
     return _rename_and_clean_coords(ds)
 
@@ -409,6 +420,8 @@ def get_data_runoff(cutout: Cutout) -> xr.Dataset:
         Dataset containing ``runoff``.
     """
     ds = _load_feature(cutout, "runoff")
+    # Label each accumulation by the start of its hour
+    ds = ds.assign_coords(time=ds.indexes["time"] - pd.Timedelta(1, "h"))
     ds = ds.rename({"ro": "runoff"})
     ds["runoff"].attrs["units"] = "m"
     return ds

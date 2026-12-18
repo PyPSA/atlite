@@ -26,9 +26,9 @@ def SolarPosition(ds: xr.Dataset, time_shift: str | pd.Timedelta = "0H") -> xr.D
     ds: xr.DataSet
         DataSet for which the solar positions are calculated.
     time_shift: str or pandas.TimeDelta (optional)
-        Time shift to apply before the solar position calculations. Useful
-        for datasets representing aggregate data (e.g. ERA5) instead of
-        instantenous data (e.g. SARAH). Must be parseable by pandas.to_timedelta().
+        Time shift to apply before the solar position calculations, e.g.
+        "30min" for the midpoint of hourly periods that start at the time
+        index. Must be parseable by pandas.to_timedelta().
         Default: "0H"
 
     Returns

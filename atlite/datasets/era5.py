@@ -73,6 +73,8 @@ features = {
 }
 
 static_features = {"height"}
+# ERA5 accumulates these over the hour ending at the validity time
+accumulated_features = {"influx", "runoff"}
 
 
 def _add_height(ds: xr.Dataset) -> xr.Dataset:
@@ -233,6 +235,8 @@ def _process_influx(ds: xr.Dataset, single_precision: bool = False) -> xr.Datase
         Dataset with variables: influx_toa, influx_direct, influx_diffuse,
         albedo, solar_altitude, solar_azimuth.
     """
+    # Label each accumulation by the start of its hour
+    ds = ds.assign_coords(time=ds.indexes["time"] - pd.Timedelta(1, "h"))
     ds = ds.rename({"fdir": "influx_direct", "tisr": "influx_toa"})
     ds["albedo"] = (
         ((ds["ssrd"] - ds["ssr"]) / ds["ssrd"].where(ds["ssrd"] != 0))
@@ -249,14 +253,11 @@ def _process_influx(ds: xr.Dataset, single_precision: bool = False) -> xr.Datase
         ds[a] = ds[a] / (60.0 * 60.0)
         ds[a].attrs["units"] = "W m**-2"
 
-    # ERA5 variables are mean values for previous hour, i.e. 13:01 to 14:00
-    # are labelled as "14:00". Account by calculating the SolarPosition for the
-    # center of the interval for aggregation.
-    # See https://github.com/PyPSA/atlite/issues/158
+    # Values labelled t are means over [t, t+1h); use the solar position at its midpoint
     # Suppress DeprecationWarning from new SolarPosition calculation (#199)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        sp = SolarPosition(ds, time_shift=pd.to_timedelta("-30 minutes"))
+        sp = SolarPosition(ds, time_shift="30min")
     sp = sp.rename({v: f"solar_{v}" for v in sp.data_vars})
     if single_precision:
         sp = sp.astype(np.float32)
@@ -365,6 +366,8 @@ def get_data_runoff(retrieval_params: dict[str, Any]) -> xr.Dataset:
     ds = retrieve_data(variable=["runoff"], **retrieval_params)
 
     ds = _rename_and_clean_coords(ds)
+    # Label each accumulation by the start of its hour
+    ds = ds.assign_coords(time=ds.indexes["time"] - pd.Timedelta(1, "h"))
     return ds.rename({"ro": "runoff"})
 
 
@@ -628,7 +631,11 @@ def get_data(
         assert isinstance(static_times, dict)
         return retrieve_once(static_times).squeeze()
 
-    time_chunks = retrieval_times(coords, monthly_requests=monthly_requests)
+    time = coords["time"]
+    if feature in accumulated_features:
+        # The hour [t, t+1h) is accumulated in the value labelled t+1h
+        time = time + pd.Timedelta(1, "h")
+    time_chunks = retrieval_times({"time": time}, monthly_requests=monthly_requests)
     assert isinstance(time_chunks, list)
     if concurrent_requests:
         delayed_datasets = [delayed(retrieve_once)(chunk) for chunk in time_chunks]

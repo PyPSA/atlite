@@ -35,11 +35,13 @@ logger = logging.getLogger(__name__)
 SCHEMA_VERSION_ATTR = "atlite_cutout_schema_version"
 
 # Version written to newly created cutouts
-# Bump with integer version when the schema changes
-CUTOUT_SCHEMA_VERSION = 1
+# Bump with integer version when the schema changes:
+# 1: adds the schema version attribute
+# 2: values labelled t represent the period starting at t, see docs/home/conventions.md
+CUTOUT_SCHEMA_VERSION = 2
 
 # Versions this release of atlite can read
-SUPPORTED_SCHEMA_VERSIONS = frozenset({0, 1})
+SUPPORTED_SCHEMA_VERSIONS = frozenset({0, 1, 2})
 
 # Version assumed for cutouts written before the schema number was introduced
 # keep this for legacy compatability, even if no longer supported by the current version
@@ -152,8 +154,14 @@ def outdated_cutout_message(version: int, path: PathLike | None = None) -> str:
         The message, including the shell and Python commands to migrate.
 
     """
+    time_labels = (
+        "Its ERA5 radiation and runoff are labelled by the end of their hour, "
+        "and its solar position is not centred on the radiation. "
+        if version < 2
+        else ""
+    )
     return (
-        f"The cutout uses cutout schema version {version}. "
+        f"The cutout uses cutout schema version {version}. {time_labels}"
         f"This version of atlite can only modify cutouts of version {CUTOUT_SCHEMA_VERSION}. "
         f"Version {version} can still be read but not modified."
         "\n" + migration_instructions(path)

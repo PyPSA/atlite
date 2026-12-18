@@ -19,7 +19,7 @@ unchanged.
 === "Command line"
 
     ``` bash
-    python -m atlite.migrate europe-2013-era5.nc --output europe-2013-era5-v1.nc
+    python -m atlite.migrate europe-2013-era5.nc --output europe-2013-era5-v2.nc
     ```
 
 === "Python"
@@ -27,7 +27,7 @@ unchanged.
     ``` python
     from atlite.migrate import migrate_cutout
 
-    migrate_cutout("europe-2013-era5.nc", output="europe-2013-era5-v1.nc")
+    migrate_cutout("europe-2013-era5.nc", output="europe-2013-era5-v2.nc")
     ```
 
 If the migration fails, atlite writes no output file.
@@ -39,6 +39,11 @@ Migration upgrades a cutout step by step from its schema version to the current
 one. Where possible, a step only updates the metadata of the file. For example,
 the migration from version 0 to 1 only adds the version attribute and does not
 rewrite the data. It is therefore fast, even for large cutouts.
+
+The migration from version 1 to 2 rewrites ERA5 radiation and runoff and the solar
+position (see [Conventions](conventions.md#time)). ERA5 accumulates the last hour of
+a cutout in the first time step after it, so atlite downloads this one time step
+with the module of the cutout, for example from the CDS or Earth Data Hub.
 
 Migration is not guaranteed to be possible for all cutouts.
 
@@ -59,6 +64,7 @@ Migration is not guaranteed to be possible for all cutouts.
 | --- | --- |
 | 0 | Cutouts written before schema versions were introduced. |
 | 1 | Adds the `atlite_cutout_schema_version` attribute. |
+| 2 | Labels every value by the start of its period and evaluates the solar position at the period midpoint, for SARAH at the mean time of its samples ([Conventions](conventions.md#time)). |
 
 ## Checking the schema version
 

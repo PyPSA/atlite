@@ -30,11 +30,16 @@ import argparse
 import logging
 import shutil
 import sys
+import warnings
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
+import pandas as pd
 import xarray as xr
 
+from atlite.datasets.era5 import accumulated_features
+from atlite.pv.solar_position import SolarPosition
 from atlite.schema import (
     CUTOUT_SCHEMA_VERSION,
     SCHEMA_VERSION_ATTR,
@@ -59,9 +64,81 @@ def _migrate_v0_to_v1(path: Path) -> None:
     xr.Dataset(attrs={SCHEMA_VERSION_ATTR: 1}).to_netcdf(path, mode="a")
 
 
+def _fetch_last_hour(ds: xr.Dataset, acc: xr.Dataset) -> xr.Dataset:
+    from atlite import Cutout
+
+    (module,) = {da.attrs["module"] for da in acc.values()}
+    attrs = {SCHEMA_VERSION_ATTR: 2, "module": module, "prepared_features": []}
+    with TemporaryDirectory() as tmpdir:
+        data = xr.Dataset(coords=ds.isel(time=[-1]).coords, attrs=attrs)
+        cutout = Cutout(Path(tmpdir) / "last.nc", data=data)
+        features = sorted({da.attrs["feature"] for da in acc.values()})
+        return cutout.prepare(features=features).data[list(acc)].load()
+
+
+def _migrate_v1_to_v2(path: Path) -> None:
+    """
+    Migrate a cutout file in place from schema version 1 to 2.
+
+    ERA5 accumulations move from the end to the start of their hour, which
+    needs the hour after the cutout from the cutout's module. The solar
+    position moves to the midpoint of each period, or for SARAH to the mean
+    time of its 30-minute samples.
+
+    Raises
+    ------
+    IncompatibleCutoutError
+        If the cutout has ERA5 accumulations but no hourly time step.
+    """
+    tmp = path.with_name(f".{path.name}.v2")
+    geometry = ["solar_altitude", "solar_azimuth"]
+    with xr.open_dataset(path, chunks={}) as ds:
+        time = ds.indexes["time"]
+        step = time[1] - time[0]
+        acc = ds.filter_by_attrs(
+            module=lambda m: m in ("era5", "era5-edh"),
+            feature=lambda f: f in accumulated_features,
+        ).drop_vars(geometry, errors="ignore")
+        if acc.data_vars and step != pd.Timedelta(1, "h"):
+            raise IncompatibleCutoutError(
+                f"Cannot migrate '{path}': ERA5 accumulations need an hourly time step."
+            )
+
+        new = xr.Dataset()
+        if set(geometry) <= set(ds.data_vars):
+            shift = step / 2
+            if ds["solar_altitude"].attrs["module"] == "sarah":
+                shift -= pd.Timedelta(15, "min")
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                sp = SolarPosition(ds.drop_vars(geometry), time_shift=shift)
+            new = sp.rename({v: f"solar_{v}" for v in sp.data_vars})
+        if acc.data_vars:
+            # The value labelled t+1h is the accumulation over [t, t+1h)
+            shifted = acc.isel(time=slice(1, None)).assign_coords(time=time[:-1])
+            last = _fetch_last_hour(ds, acc)
+            new = new.merge(
+                xr.concat([shifted, last], "time"), join="exact", compat="no_conflicts"
+            )
+
+        for v in new.data_vars:
+            new[v].attrs, new[v].encoding = ds[v].attrs, ds[v].encoding
+            # Quantize the new values as the original file did
+            if bits := new[v].attrs.pop(
+                "_QuantizeBitRoundNumberOfSignificantBits", None
+            ):
+                new[v].encoding |= {
+                    "quantize_mode": "BitRound",
+                    "significant_digits": int(bits),
+                }
+        ds.assign(new.data_vars).assign_attrs({SCHEMA_VERSION_ATTR: 2}).to_netcdf(tmp)
+    tmp.replace(path)
+
+
 # Maps the schema version a step upgrades from to the step itself
 MIGRATIONS: dict[int, Callable[[Path], None]] = {
     0: _migrate_v0_to_v1,
+    1: _migrate_v1_to_v2,
 }
 
 
