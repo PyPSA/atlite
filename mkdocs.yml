@@ -55,6 +55,7 @@ nav:
 
 - Contributing:
   - Instructions: contributing/contributing.md
+  - AI-based Contributions: contributing/ai.md
   - Contributors: contributing/contributors.md
 
 theme:

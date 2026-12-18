@@ -12,6 +12,7 @@ SPDX-FileCopyrightText: Contributors to atlite <https://github.com/pypsa/atlite>
 SPDX-License-Identifier: CC0-1.0
 --->
 
+<!-- Please write this issue description yourself; do not post unedited AI-generated content. -->
 <!-- Provide a general summary of the feature you would like to see -->
 
 ## Detailed Description

@@ -70,6 +70,10 @@ To check for broken links and other warnings, run:
 uv run mkdocs build --strict
 ```
 
+## AI-based Contributions
+
+See [AI-based Contributions](ai.md).
+
 ## Contributing examples
 
 Examples are always welcome. You can submit a
