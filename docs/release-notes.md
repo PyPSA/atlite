@@ -21,6 +21,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Features
 
+- Add `era5_edh.download_edh` and `cds_helper.download_cds` to download raw data
+  without a cutout. The `era5`, `era5-edh` and `glofas` modules use them.
 - Add argument `freq` to `Cutout.heat_demand` and `Cutout.cooling_demand` to set
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).

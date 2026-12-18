@@ -76,6 +76,12 @@ def _edh_reachable(max_attempts: int = 8) -> bool:
     return False
 
 
+@pytest.fixture(scope="session")
+def edh_available():
+    if not _edh_reachable():
+        pytest.skip("EDH credentials missing or host not reachable")
+
+
 def pytest_addoption(parser):
     parser.addoption(
         "--cache-path",
