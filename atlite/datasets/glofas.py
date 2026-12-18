@@ -17,7 +17,6 @@ from typing import Any
 
 import cdsapi
 import numpy as np
-import pandas as pd
 import xarray as xr
 from dask import compute, delayed
 from dask.utils import SerializableLock
@@ -319,9 +318,7 @@ def get_data(
             ds["discharge"] = ds["discharge"].clip(min=0.0).fillna(0.0)
         return ds
 
-    # The flow of day d is timestamped d+1
-    time = {"time": coords["time"] + pd.Timedelta(1, "D")}
-    time_chunks = retrieval_times(time, monthly_requests=monthly_requests)
+    time_chunks = retrieval_times(coords, monthly_requests=monthly_requests)
     if concurrent_requests:
         delayed_datasets = [delayed(retrieve_once)(chunk) for chunk in time_chunks]
         datasets = list(compute(*delayed_datasets))
