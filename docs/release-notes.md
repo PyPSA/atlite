@@ -27,6 +27,8 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug fixes
 
+- GloFAS cutouts now include their last day
+  ([#568](https://github.com/PyPSA/atlite/pull/568)).
 - Fix `convert_and_aggregate` failing when `matrix` is an `xarray.DataArray` and
   no `index` is given. The first dimension of `matrix` is now used as the index
   ([#557](https://github.com/PyPSA/atlite/pull/557)).
