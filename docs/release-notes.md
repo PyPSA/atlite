@@ -25,6 +25,10 @@ SPDX-License-Identifier: CC-BY-4.0
   the temperature averaging period (default `"1D"`; `None` gives degree hours)
   ([#553](https://github.com/PyPSA/atlite/pull/553)).
 
+### Documentation
+
+- Add rules for AI-based contributions, see [AI-based Contributions](contributing/ai.md).
+
 ### Bug fixes
 
 - Fix `convert_and_aggregate` failing when `matrix` is an `xarray.DataArray` and

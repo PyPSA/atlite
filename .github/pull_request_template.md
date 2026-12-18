@@ -11,6 +11,7 @@ Closes # (if applicable).
 
 ## Checklist
 
+- [ ] I wrote the description myself and reviewed, understood and tested all changes ([AI rules](https://atlite.readthedocs.io/en/latest/contributing/ai/)).
 - [ ] Code changes are sufficiently documented; i.e. new functions contain docstrings and further explanations may be given in `docs`.
 - [ ] Unit tests for new features were added (if applicable).
 - [ ] Newly introduced dependencies are added to `pyproject.toml` (if applicable).
