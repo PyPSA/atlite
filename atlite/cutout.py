@@ -150,7 +150,12 @@ class Cutout:
             effect for 'era5' data loading.
         sarah_dir : str, Path
             Directory of on-disk sarah data. This must be given when using the
-            sarah module.
+            sarah module, unless ``sarah_from_api`` is True.
+        sarah_from_api : bool, default False
+            Whether to download the sarah data from the EUMETSAT Data Store.
+            Files missing in ``sarah_dir`` are downloaded there and kept for
+            reuse. Without ``sarah_dir``, files are downloaded to the temporary
+            directory of ``Cutout.prepare`` and deleted afterwards.
         sarah_interpolate : bool, default True
             Whether to interpolate NaN's in the SARAH data. This takes effect for
             sarah data which has missing data for areas where dawn and
