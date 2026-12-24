@@ -4,12 +4,13 @@
 
 """atlite datasets."""
 
-from atlite.datasets import era5, era5_edh, gebco, glofas, sarah
+from atlite.datasets import era5, era5_edh, gebco, glofas, open_meteo, sarah
 
 modules = {
     "era5": era5,
     "era5-edh": era5_edh,
     "gebco": gebco,
     "glofas": glofas,
+    "open_meteo": open_meteo,
     "sarah": sarah,
 }

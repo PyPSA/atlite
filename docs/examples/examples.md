@@ -17,6 +17,7 @@ folder of the repository.
 - [Comparing ERA5 sources](comparing_era5_sources_cds_vs_edh.ipynb): Climate Data Store versus Earth Data Hub.
 - [Large cutouts with Earth Data Hub](large_cutouts_with_era5_edh.ipynb): cutouts for large regions and long periods.
 - [Creating a cutout with SARAH-2](create_cutout_SARAH.ipynb): satellite-based solar radiation.
+- [Forecasts with Open-Meteo](forecasts_with_open_meteo.ipynb): wind and solar forecasts, compared with ERA5.
 
 ## Conversion
 

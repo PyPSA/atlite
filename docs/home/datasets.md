@@ -16,6 +16,7 @@ the `module` argument of [`atlite.Cutout`][atlite.Cutout].
 | `sarah` | SARAH-2 | Solar radiation | Manual download |
 | `glofas` | GloFAS | River discharge | Download, CDS account needed |
 | `gebco` | GEBCO | Terrain height | Manual download |
+| `open_meteo` | Open-Meteo | Weather forecasts | Download, no account |
 
 ## ERA5
 
@@ -49,6 +50,30 @@ contains solar radiation variables at higher resolution than ERA5. It
 complements ERA5, which provides the other variables. You must download the files
 manually and pass their directory as `sarah_dir`. See the
 [SARAH-2 example](../examples/create_cutout_SARAH.ipynb).
+
+## Open-Meteo
+
+[Open-Meteo](https://open-meteo.com) serves the weather forecasts of many
+national weather services through one API. It needs no account for
+non-commercial use. The data are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); credit Open-Meteo
+and the weather services when you publish results. The cutout argument
+`open_meteo_api` selects the data:
+
+- `"forecast"` (default): the latest forecast, up to 16 days ahead.
+- `"historical-forecast"`: an archive of past forecasts.
+- `"archive"`: reanalysis data, mainly ERA5.
+
+The cutout argument `open_meteo_model` selects one weather model, e.g. DWD's
+`"icon_d2"`; see the [Open-Meteo documentation](https://open-meteo.com/en/docs)
+for all models. Open-Meteo provides wind, solar radiation and temperature, but
+no albedo, top-of-atmosphere radiation, surface roughness or runoff. For past
+dates, ERA5 can add these, e.g. with `module=["open_meteo", "era5"]`. Without
+ERA5, convert wind with `interpolation_method="power"`.
+
+The free API allows 600 calls per minute and 10 000 calls per day. Each grid
+cell counts as at least one call per feature, so keep cutouts small. See the
+[forecast example](../examples/forecasts_with_open_meteo.ipynb).
 
 ## GloFAS
 

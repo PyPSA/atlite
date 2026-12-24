@@ -155,6 +155,11 @@ class Cutout:
             Whether to interpolate NaN's in the SARAH data. This takes effect for
             sarah data which has missing data for areas where dawn and
             nightfall happens (ca. 30 min gap).
+        open_meteo_api : {"forecast", "historical-forecast", "archive"}, default "forecast"
+            Open-Meteo data to use with the open_meteo module.
+        open_meteo_model : str, optional
+            Weather model to use with the open_meteo module, e.g. "icon_d2".
+            By default, Open-Meteo combines the best models for each location.
         gebco_path : str
             Path to find the gebco NetCDF file. Only necessary when including
             the gebco module.
