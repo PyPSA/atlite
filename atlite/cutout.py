@@ -337,17 +337,31 @@ class Cutout:
             self.coords["y"].values[-1] + self.dy / 2,
         )
 
+    def _uniform_spacing(self, dim: str) -> float:
+        coords = np.asarray(self.coords[dim].values, dtype=float)
+        if coords.size < 2:
+            raise ValueError(
+                f"Cannot determine spatial resolution along '{dim}' with fewer than 2 coordinates."
+            )
+        diffs = np.diff(coords)
+        if not np.allclose(diffs, diffs[0], rtol=1e-4, atol=1e-6):
+            raise ValueError(
+                f"Cutout '{dim}' coordinates are not uniformly spaced "
+                f"(min step={diffs.min():.6g}, max step={diffs.max():.6g}). "
+                "Regrid or interpolate the cutout onto a uniform spatial grid "
+                "before computing grid geometry, bounds, or raster transforms."
+            )
+        return float(round((coords[-1] - coords[0]) / (coords.size - 1), 8))
+
     @property
     def dx(self) -> float:
         """Spatial resolution on the x coordinates."""
-        x = self.coords["x"]
-        return float(round((x[-1] - x[0]).item() / (x.size - 1), 8))
+        return self._uniform_spacing("x")
 
     @property
     def dy(self) -> float:
         """Spatial resolution on the y coordinates."""
-        y = self.coords["y"]
-        return round((y[-1] - y[0]).item() / (y.size - 1), 8)  # type: ignore[no-any-return]
+        return self._uniform_spacing("y")
 
     @property
     def dt(self) -> str | None:
@@ -385,9 +399,10 @@ class Cutout:
             corresponding grid cells.
 
         """
+        dx, dy = self.dx, self.dy
         xs, ys = np.meshgrid(self.coords["x"], self.coords["y"])
         coords = np.asarray((np.ravel(xs), np.ravel(ys))).T
-        span = (coords[self.shape[1] + 1] - coords[0]) / 2
+        span = np.array([dx / 2, dy / 2])
         cells = [box(*c) for c in np.hstack((coords - span, coords + span))]
         return gpd.GeoDataFrame(
             {"x": coords[:, 0], "y": coords[:, 1], "geometry": cells},
@@ -515,20 +530,28 @@ class Cutout:
         """
         start = np.datetime_as_string(self.coords["time"].values[0], unit="D")
         end = np.datetime_as_string(self.coords["time"].values[-1], unit="D")
+        try:
+            dx_str = f"{self.dx:.2f}"
+        except ValueError:
+            dx_str = "non-uniform"
+        try:
+            dy_str = f"{self.dy:.2f}"
+        except ValueError:
+            dy_str = "non-uniform"
         return (
             '<Cutout "{}">\n'
-            " x = {:.2f} ⟷ {:.2f}, dx = {:.2f}\n"
-            " y = {:.2f} ⟷ {:.2f}, dy = {:.2f}\n"
+            " x = {:.2f} ⟷ {:.2f}, dx = {}\n"
+            " y = {:.2f} ⟷ {:.2f}, dy = {}\n"
             " time = {} ⟷ {}, dt = {}\n"
             " module = {}\n"
             " prepared_features = {}".format(
                 self.name,
                 self.coords["x"].values[0],
                 self.coords["x"].values[-1],
-                self.dx,
+                dx_str,
                 self.coords["y"].values[0],
                 self.coords["y"].values[-1],
-                self.dy,
+                dy_str,
                 start,
                 end,
                 self.dt,
