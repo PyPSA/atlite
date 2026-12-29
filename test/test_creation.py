@@ -199,3 +199,39 @@ def test_layout_from_capacity_list_edge_cells(ref):
     assert layout.sel(x=x[-1], y=y[0]) == 8.0
     assert layout.sel(x=x[-1], y=y[-1]) == 16.0
     assert layout.sum() == data["Capacity"].sum()
+
+
+def test_non_uniform_spatial_spacing_raises(tmp_path):
+    cutout = Cutout(
+        tmp_path / "non_uniform.nc",
+        module="era5",
+        x=slice(0, 3),
+        y=slice(50, 51),
+        dx=1,
+        dy=1,
+        time="2013-01-01",
+    ).sel(x=[0, 1, 3])
+
+    # Inspection remains possible on non-uniform cutouts
+    assert cutout.coords["x"].values.tolist() == [0, 1, 3]
+    assert "non-uniform" in repr(cutout)
+
+    for attr in ("dx", "extent", "bounds", "transform", "transform_r", "grid"):
+        with pytest.raises(ValueError, match="not uniformly spaced"):
+            getattr(cutout, attr)
+
+
+def test_float32_rounding_in_uniform_spacing_allowed(tmp_path):
+    cutout = Cutout(
+        tmp_path / "float32_uniform.nc",
+        module="era5",
+        x=slice(0, 1),
+        y=slice(50, 51),
+        dx=0.25,
+        dy=0.25,
+        time="2013-01-01",
+    )
+    jittered_x = cutout.data.coords["x"].values.astype(np.float32)
+    cutout.data = cutout.data.assign_coords(x=jittered_x)
+    assert np.isclose(cutout.dx, 0.25)
+    assert cutout.grid.shape[0] == cutout.shape[0] * cutout.shape[1]
