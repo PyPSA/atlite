@@ -544,15 +544,25 @@ def shape_availability_reprojected(
     masked, transform = pad_extent(
         masked, transform, dst_transform, excluder.crs, dst_crs
     )
-    return rio.warp.reproject(  # type: ignore[no-any-return]
-        masked.astype(np.uint8),
-        empty(dst_shape),
-        resampling=rio.warp.Resampling.average,
-        src_transform=transform,
-        dst_transform=dst_transform,
-        src_crs=excluder.crs,
-        dst_crs=dst_crs,
+    masked = masked.astype(np.uint8)
+    warp_options = {
+        "resampling": rio.warp.Resampling.sum,
+        "src_transform": transform,
+        "dst_transform": dst_transform,
+        "src_crs": excluder.crs,
+        "dst_crs": dst_crs,
+    }
+    result, result_transform = rio.warp.reproject(
+        np.stack([masked, np.ones_like(masked)]),
+        empty((2, *dst_shape)),
+        **warp_options,
     )
+    eligible, total = result
+    # Normalize eligible area by the contributing source pixels.
+    availability = np.divide(
+        eligible, total, out=np.zeros_like(eligible), where=total > 0
+    )
+    return availability, result_transform
 
 
 class ExclusionContainer:
