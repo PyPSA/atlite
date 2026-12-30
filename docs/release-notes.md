@@ -31,6 +31,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 ### Bug fixes
 
+- Fix spatial errors in availability matrix reprojection using normalized sum resampling ([#571](https://github.com/PyPSA/atlite/issues/571)).
 - GloFAS cutouts now include their last day
   ([#568](https://github.com/PyPSA/atlite/pull/568)).
 - Fix `convert_and_aggregate` failing when `matrix` is an `xarray.DataArray` and
