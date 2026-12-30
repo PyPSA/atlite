@@ -552,12 +552,12 @@ def shape_availability_reprojected(
         "src_crs": excluder.crs,
         "dst_crs": dst_crs,
     }
-    eligible, result_transform = rio.warp.reproject(
-        masked, empty(dst_shape), **warp_options
+    result, result_transform = rio.warp.reproject(
+        np.stack([masked, np.ones_like(masked)]),
+        empty((2, *dst_shape)),
+        **warp_options,
     )
-    total, _ = rio.warp.reproject(
-        np.ones_like(masked), empty(dst_shape), **warp_options
-    )
+    eligible, total = result
     # Normalize eligible area by the contributing source pixels.
     availability = np.divide(
         eligible, total, out=np.zeros_like(eligible), where=total > 0
